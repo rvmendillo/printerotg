@@ -27,6 +27,8 @@ struct PrintSheet: View {
     @State private var ippURL = "ipp://"
     @State private var status = ""
     @State private var busy = false
+    @StateObject private var discovery = PrinterDiscovery()
+    @State private var found: DiscoveredPrinter?
 
     var body: some View {
         NavigationStack {
@@ -36,8 +38,27 @@ struct PrintSheet: View {
                     Text("USB (OTG cable, iPad M1+)").tag(1)
                     Text("Network raw (port 9100)").tag(2)
                     Text("Network IPP").tag(3)
+                    Text("Shared USB printer (Bridge)").tag(4)
                 }
-                if target == 1 || target == 2 {
+                if target == 4 {
+                    if discovery.printers.isEmpty {
+                        Text("Looking for printers… Run PrinterOTG Bridge on the computer the USB printer is plugged into, on the same Wi-Fi.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    ForEach(discovery.printers) { p in
+                        Button {
+                            found = p
+                            if let l = p.language { language = l }
+                        } label: {
+                            HStack {
+                                Text(p.name)
+                                Spacer()
+                                if found == p { Image(systemName: "checkmark") }
+                            }
+                        }
+                    }
+                }
+                if target == 1 || target == 2 || target == 4 {
                     Picker("Printer language", selection: $language) {
                         ForEach(DriverLanguage.allCases) { Text($0.rawValue).tag($0) }
                     }
@@ -55,6 +76,8 @@ struct PrintSheet: View {
                 if !status.isEmpty { Text(status) }
             }
             .navigationTitle("Print")
+            .onAppear { discovery.start() }
+            .onDisappear { discovery.stop() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Print") { Task { await run() } }.disabled(busy) }
@@ -85,7 +108,14 @@ struct PrintSheet: View {
             case 2:
                 status = "Rendering…"
                 let bytes = language.encoder.encode(pages: PageRenderer.bitmaps(document, dpi: dpi))
-                try await RawSocket.send(bytes, host: host, port: 9100)
+                guard !host.isEmpty else { throw PrintError.badAddress }
+                try await RawSocket.send(bytes, to: .hostPort(host: NWEndpoint.Host(host), port: 9100))
+            case 4:
+                guard let p = found else { throw PrintError.noPrinterChosen }
+                status = "Rendering…"
+                let bytes = language.encoder.encode(pages: PageRenderer.bitmaps(document, dpi: dpi))
+                status = "Sending \(bytes.count / 1024) KB to \(p.name)…"
+                try await RawSocket.send(bytes, to: p.endpoint)
             default:
                 guard let url = URL(string: ippURL.replacingOccurrences(of: "ipp://", with: "http://")
                     .replacingOccurrences(of: "ipps://", with: "https://")), url.host != nil
@@ -109,10 +139,11 @@ struct PrintSheet: View {
 }
 
 enum PrintError: LocalizedError {
-    case badAddress, ippStatus(Int), connection(String)
+    case badAddress, noPrinterChosen, ippStatus(Int), connection(String)
     var errorDescription: String? {
         switch self {
         case .badAddress: return "Enter a valid printer address."
+        case .noPrinterChosen: return "Choose a printer from the list."
         case .ippStatus(let s): return String(format: "Printer refused the job (IPP status 0x%04X).", s)
         case .connection(let m): return "Could not reach printer: \(m)"
         }
@@ -122,9 +153,8 @@ enum PrintError: LocalizedError {
 /// Raw TCP printing, as used by JetDirect-compatible printers and cheap
 /// USB-to-network print servers that make old USB-only printers networked.
 enum RawSocket {
-    static func send(_ bytes: [UInt8], host: String, port: UInt16) async throws {
-        guard !host.isEmpty, let p = NWEndpoint.Port(rawValue: port) else { throw PrintError.badAddress }
-        let conn = NWConnection(host: NWEndpoint.Host(host), port: p, using: .tcp)
+    static func send(_ bytes: [UInt8], to endpoint: NWEndpoint) async throws {
+        let conn = NWConnection(to: endpoint, using: .tcp)
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             var finished = false
             func finish(_ e: Error?) {

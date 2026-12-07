@@ -10,6 +10,12 @@ core-tests:
     - swift build
     - swift test
 
+bridge-tests:
+  stage: test
+  image: python:3.12
+  script:
+    - cd bridge && python -m unittest -v
+
 # iOS app + DriverKit extension. Needs a macOS runner: GitLab-hosted macOS
 # runners (Premium/Ultimate) or your own Mac registered as a runner with the
 # tag below. Builds unsigned; signing needs your Apple certificates.

@@ -11,6 +11,7 @@ network, and **USB-only printers through a USB-C OTG adapter**.
 | `Tests/WordCoreTests` | Unit tests for the core (`swift test`). |
 | `App/Sources` | SwiftUI app: document browser, rich-text editor, pagination, print sheet, USB client. |
 | `App/PrinterDriver` | DriverKit extension that drives USB printer-class devices. |
+| `bridge/` | PrinterOTG Bridge: shares a USB printer from a PC, Mac or Raspberry Pi so iPhones can print to it. |
 | `project.yml` | XcodeGen spec. Run `xcodegen` on a Mac to create the Xcode project. |
 
 ## Build
@@ -32,6 +33,29 @@ brew install xcodegen && xcodegen && open PrinterOTGWriter.xcodeproj
 The rasterize-on-device approach follows the way PrinterShare for Android
 works: the printer only receives dots, so no printer-side driver is needed.
 No PrinterShare code is used.
+
+### Sharing a USB printer with iPhones (PrinterOTG Bridge)
+
+This is how App Store apps such as PrinterShare reach USB printers from an
+iPhone: a computer shares the printer over Wi-Fi. Plug the printer into any
+Windows, Mac, Linux or Raspberry Pi computer on the same network and run:
+
+```sh
+pip install zeroconf            # lets iPhones find the bridge automatically
+python3 bridge/printotg_bridge.py --list
+python3 bridge/printotg_bridge.py --printer /dev/usb/lp0 --language escp2
+```
+
+`--printer` takes a Linux device (`/dev/usb/lp0`), a CUPS or Windows queue
+name (Windows also needs `pip install pywin32`), or `usb:VVVV:PPPP` to talk
+to the USB printer directly with `pyusb` when no driver is installed. In the
+app, choose **Shared USB printer (Bridge)**. The bridge appears by name, and
+the app picks ESC/P2 or PCL from what the bridge advertises. Without
+`zeroconf`, choose **Network raw (port 9100)** and type the computer's IP
+address.
+
+The bridge has no authentication: anyone on the same network can send it
+print jobs. Run it on trusted networks only.
 
 ### USB limits (read before shipping)
 
@@ -73,5 +97,8 @@ with Microsoft's Compatibility Pack.
 - Core: unit tests are written for ZIP, inflate, CRC, DOCX read/write round trips,
   PackBits, dithering, ESC/P2, PCL and IPP encoding. They have not been
   run yet: no Swift toolchain was available where this was written.
+- Bridge: `python3 -m unittest` in `bridge/` passes (job forwarding, large
+  jobs, concurrent jobs, failures, device-file output). Bonjour advertising
+  was checked with a zeroconf browser. Not yet tried with a real printer.
 - App, DriverKit extension and real printers: **not yet built or tested.**
   They need Xcode, an M-series iPad and the target printers.

@@ -63,6 +63,7 @@ targets:
               public.filename-extension: [doc]
               public.mime-type: [application/msword]
         NSLocalNetworkUsageDescription: Finds and prints to printers on your network.
+        NSBonjourServices: [_pdl-datastream._tcp, _ipp._tcp]
   PrinterOTGDriver:
     type: driver-extension
     platform: iOS

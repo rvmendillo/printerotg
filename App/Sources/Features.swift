@@ -13,7 +13,10 @@ struct PageSetupSheet: View {
     @State private var metric = Locale.current.measurementSystem == .metric
     @State private var width = 0.0
     @State private var height = 0.0
-    @State private var top = 0.0, bottom = 0.0, left = 0.0, right = 0.0
+    @State private var top = 0.0
+    @State private var bottom = 0.0
+    @State private var left = 0.0
+    @State private var right = 0.0
     @State private var landscape = false
     @State private var problem: String?
 

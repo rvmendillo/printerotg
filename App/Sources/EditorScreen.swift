@@ -561,29 +561,10 @@ final class EditorController: ObservableObject {
         changed()
     }
 
-    /// Shows tracked changes and comments without changing the text.
+    /// Redraws tracked-change and comment marks (drawn by MarkupLayoutManager).
     func decorate() {
         guard let tv = textView else { return }
-        let lm = tv.layoutManager
-        let s = tv.textStorage
-        let all = NSRange(location: 0, length: s.length)
-        for k: NSAttributedString.Key in [.backgroundColor, .underlineStyle, .underlineColor, .strikethroughStyle, .strikethroughColor, .foregroundColor] {
-            lm.removeTemporaryAttribute(k, forCharacterRange: all)
-        }
-        let insertColor = UIColor.systemTeal, deleteColor = UIColor.systemRed
-        s.enumerateAttribute(K.revKey, in: all) { v, r, _ in
-            guard let v = v as? String else { return }
-            if v.hasPrefix("i|") {
-                lm.addTemporaryAttributes([.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: insertColor,
-                                           .foregroundColor: insertColor], forCharacterRange: r)
-            } else {
-                lm.addTemporaryAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .strikethroughColor: deleteColor,
-                                           .foregroundColor: deleteColor], forCharacterRange: r)
-            }
-        }
-        s.enumerateAttribute(K.commentKey, in: all) { v, r, _ in
-            if v != nil { lm.addTemporaryAttribute(.backgroundColor, value: UIColor.systemOrange.withAlphaComponent(0.25), forCharacterRange: r) }
-        }
+        tv.layoutManager.invalidateDisplay(forCharacterRange: NSRange(location: 0, length: tv.textStorage.length))
     }
 
     // MARK: Whole-document changes
@@ -790,8 +771,14 @@ struct RichTextView: UIViewRepresentable {
     let controller: EditorController
 
     func makeUIView(context: Context) -> ZoomHost {
-        // TextKit 1, for tracked-change and comment decorations.
-        let tv = UITextView(usingTextLayoutManager: false)
+        // TextKit 1 with a layout manager that draws tracked changes and comments.
+        let storage = NSTextStorage()
+        let lm = MarkupLayoutManager()
+        storage.addLayoutManager(lm)
+        let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        lm.addTextContainer(container)
+        let tv = UITextView(frame: .zero, textContainer: container)
         tv.attributedText = AttributedConverter.attributed(from: model.document)
         tv.delegate = context.coordinator
         tv.allowsEditingTextAttributes = true
@@ -887,5 +874,36 @@ enum FormatBar {
         ]
         bar.sizeToFit()
         return bar
+    }
+}
+
+/// Draws tracked changes (teal underline for insertions, red strike-through
+/// for deletions) and comment highlights without changing the text itself.
+final class MarkupLayoutManager: NSLayoutManager {
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        guard let storage = textStorage, let container = textContainers.first else { return }
+        let chars = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        func rects(_ r: NSRange, _ body: (CGRect) -> Void) {
+            let g = glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+            enumerateEnclosingRects(forGlyphRange: g, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                    in: container) { rect, _ in
+                body(rect.offsetBy(dx: origin.x, dy: origin.y))
+            }
+        }
+        storage.enumerateAttribute(AttributedConverter.commentKey, in: chars) { v, r, _ in
+            guard v != nil else { return }
+            UIColor.systemOrange.withAlphaComponent(0.25).setFill()
+            rects(r) { UIRectFillUsingBlendMode($0, .normal) }
+        }
+        storage.enumerateAttribute(AttributedConverter.revKey, in: chars) { v, r, _ in
+            guard let v = v as? String else { return }
+            let insert = v.hasPrefix("i|")
+            (insert ? UIColor.systemTeal : UIColor.systemRed).setFill()
+            rects(r) { rect in
+                let y = insert ? rect.maxY - 2 : rect.midY
+                UIRectFill(CGRect(x: rect.minX, y: y, width: rect.width, height: 1.5))
+            }
+        }
     }
 }

@@ -884,7 +884,7 @@ final class MarkupLayoutManager: NSLayoutManager {
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
         guard let storage = textStorage, let container = textContainers.first else { return }
         let chars = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
-        func rects(_ r: NSRange, _ body: (CGRect) -> Void) {
+        func rects(_ r: NSRange, _ body: @escaping (CGRect) -> Void) {
             let g = glyphRange(forCharacterRange: r, actualCharacterRange: nil)
             enumerateEnclosingRects(forGlyphRange: g, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                                     in: container) { rect, _ in

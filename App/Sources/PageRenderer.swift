@@ -126,6 +126,8 @@ enum PageRenderer {
         }
 
         // Body columns.
+        var lines = lineCounter
+        defer { lineCounter = lines }
         var noteIds: [(Int, String)] = []
         for k in 0..<l.columns {
             let ci = index * l.columns + k
@@ -142,13 +144,13 @@ enum PageRenderer {
             }
             if p.lineNumbers && k == 0 {
                 l.lm.enumerateLineFragments(forGlyphRange: g) { rect, _, _, _, _ in
-                    lineCounter += 1
-                    let s = "\(lineCounter)" as NSString
+                    lines += 1
+                    let s = "\(lines)" as NSString
                     let sz = s.size(withAttributes: textAttrs)
                     s.draw(at: CGPoint(x: o.x - sz.width - 10, y: o.y + rect.midY - sz.height / 2), withAttributes: textAttrs)
                 }
             } else if p.lineNumbers {
-                l.lm.enumerateLineFragments(forGlyphRange: g) { _, _, _, _, _ in lineCounter += 1 }
+                l.lm.enumerateLineFragments(forGlyphRange: g) { _, _, _, _, _ in lines += 1 }
             }
         }
         // Footnotes referenced on this page, above the bottom margin.

@@ -51,9 +51,15 @@ ios-build:
     - >
       xcodebuild -project PrinterOTGWriter.xcodeproj -scheme PrinterOTGWriter
       -destination 'generic/platform=iOS' -configuration Release
-      CODE_SIGNING_ALLOWED=NO build
+      -derivedDataPath build
+      CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+    # Unsigned .ipa: install with a sideloading tool (AltStore, Sideloadly)
+    # that signs it with your Apple ID, or sign it with your own certificate.
+    - mkdir -p Payload
+    - cp -R build/Build/Products/Release-iphoneos/PrinterOTGWriter.app Payload/
+    - zip -qr PrinterOTGWriter-unsigned.ipa Payload
   artifacts:
     when: always
     paths:
-      - PrinterOTGWriter.xcodeproj
-    expire_in: 1 week
+      - PrinterOTGWriter-unsigned.ipa
+    expire_in: 4 weeks

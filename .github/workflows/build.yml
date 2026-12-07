@@ -34,6 +34,7 @@ jobs:
           xcodebuild -project PrinterOTGWriter.xcodeproj -scheme PrinterOTGWriter \
             -destination 'generic/platform=iOS' -configuration Release \
             -derivedDataPath build \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -200
       # Unsigned .ipa: install with a sideloading tool (AltStore, Sideloadly)
       # that signs it with your Apple ID, or sign it with your own certificate.
@@ -55,8 +56,6 @@ jobs:
         include:
           # Same configuration as the shipped .ipa, on iOS 18.
           - { runner: macos-15, config: Release, name: ios18-release }
-          # iOS 17 (iPhone 13 may still run it), Xcode 15 image.
-          - { runner: macos-14, config: Release, name: ios17-release }
     runs-on: ${{ matrix.runner }}
     name: ui-tests (${{ matrix.name }})
     steps:

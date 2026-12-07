@@ -1,4 +1,3 @@
-import OSLog
 import SwiftUI
 import UniformTypeIdentifiers
 import WordCore
@@ -13,12 +12,12 @@ extension UTType {
     static let legacyDoc = UTType("com.microsoft.word.doc") ?? .data
 }
 
-let appLog = Logger(subsystem: "printotg", category: "documents")
 
 @main
 struct WriterApp: App {
     init() {
-        appLog.notice("types docx=\(UTType.docx.identifier, privacy: .public) doc=\(UTType.legacyDoc.identifier, privacy: .public) docxDynamic=\(UTType.docx.isDynamic, privacy: .public) byExt=\(UTType(filenameExtension: "docx")?.identifier ?? "nil", privacy: .public)")
+        Diagnostics.log(Diagnostics.launchReport())
+        Diagnostics.log("types docx=\(UTType.docx.identifier) doc=\(UTType.legacyDoc.identifier) docxDynamic=\(UTType.docx.isDynamic) byExt=\(UTType(filenameExtension: "docx")?.identifier ?? "nil")")
         if ProcessInfo.processInfo.environment["UITEST_SEED_SAMPLE"] != nil { Self.seedSample() }
     }
 
@@ -52,19 +51,20 @@ struct WordFile: FileDocument {
     var package: DocxPackage?
 
     init() {
+        Diagnostics.log("new document")
         document = WordDocument(blocks: [.paragraph(Paragraph())])
     }
 
     init(configuration: ReadConfiguration) throws {
         let type = configuration.contentType
-        appLog.notice("read type=\(type.identifier, privacy: .public) size=\(configuration.file.regularFileContents?.count ?? -1, privacy: .public)")
+        Diagnostics.log("read type=\(type.identifier) size=\(configuration.file.regularFileContents?.count ?? -1)")
         do {
             guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
             let loaded = try Self.load(data)
             document = loaded.0
             package = loaded.1
         } catch {
-            appLog.error("read failed: \(String(describing: error), privacy: .public)")
+            Diagnostics.log("read failed: \(String(describing: error))")
             throw error
         }
     }
@@ -90,7 +90,7 @@ struct WordFile: FileDocument {
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        appLog.notice("write type=\(configuration.contentType.identifier, privacy: .public)")
+        Diagnostics.log("write type=\(configuration.contentType.identifier)")
         let type = configuration.contentType
         if type.conforms(to: .rtf) {
             let s = AttributedConverter.attributed(from: document)

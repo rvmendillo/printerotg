@@ -113,6 +113,7 @@ struct EditorScreen: View {
                 Button("Cancel", role: .cancel) {}
             }
             .sheet(isPresented: $showPrint) { PrintSheet(document: file.document) }
+            .onAppear { Diagnostics.log("editor shown blocks=\(file.document.blocks.count)") }
     }
 }
 

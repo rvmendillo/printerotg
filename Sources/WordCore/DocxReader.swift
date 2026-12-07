@@ -72,6 +72,9 @@ private final class DocumentXMLDelegate: NSObject, XMLParserDelegate {
     private var inRunProps = false
     private var inText = false
     private var text = ""
+    /// The current paragraph is the remainder after an inline page break;
+    /// if it stays empty it is dropped instead of becoming a blank paragraph.
+    private var continuesAfterPageBreak = false
 
     // Table stack: each level holds rows, current row, current cell paragraphs.
     private struct TableState { var rows: [[TableCell]] = []; var row: [TableCell] = []; var cell: [Paragraph] = [] }
@@ -83,7 +86,7 @@ private final class DocumentXMLDelegate: NSObject, XMLParserDelegate {
         case "w:tbl": tables.append(TableState())
         case "w:tr": if !tables.isEmpty { tables[tables.count - 1].row = [] }
         case "w:tc": if !tables.isEmpty { tables[tables.count - 1].cell = [] }
-        case "w:p": paragraph = Paragraph()
+        case "w:p": paragraph = Paragraph(); continuesAfterPageBreak = false
         case "w:pStyle": paragraph?.styleId = a["w:val"]
         case "w:jc":
             if let v = a["w:val"] {
@@ -139,7 +142,13 @@ private final class DocumentXMLDelegate: NSObject, XMLParserDelegate {
         case "w:p":
             if var p = paragraph {
                 p.normalize()
-                if tables.isEmpty { blocks.append(.paragraph(p)) } else { tables[tables.count - 1].cell.append(p) }
+                if continuesAfterPageBreak && p.runs.isEmpty {
+                    // Nothing followed the page break in this paragraph.
+                } else if tables.isEmpty {
+                    blocks.append(.paragraph(p))
+                } else {
+                    tables[tables.count - 1].cell.append(p)
+                }
             }
             paragraph = nil
         case "w:tc":
@@ -172,6 +181,7 @@ private final class DocumentXMLDelegate: NSObject, XMLParserDelegate {
         blocks.append(.pageBreak)
         paragraph = Paragraph(runs: [], styleId: p.styleId, alignment: p.alignment,
                               numberingId: p.numberingId, listLevel: p.listLevel)
+        continuesAfterPageBreak = true
     }
 }
 

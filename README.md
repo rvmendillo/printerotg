@@ -93,9 +93,12 @@ with Microsoft's Compatibility Pack.
 
 ## Testing status
 
-- Core: unit tests are written for ZIP, inflate, CRC, DOCX read/write round trips,
-  PackBits, dithering, ESC/P2, PCL and IPP encoding. They have not been
-  run yet: no Swift toolchain was available where this was written.
+- Core: `swift test` passes on Linux with Swift 6.0.3 (16 tests: ZIP,
+  inflate, CRC, DOCX read/write round trips, PackBits, dithering, ESC/P2,
+  PCL, IPP).
+- Interop: a .docx written by WordCore opens in LibreOffice with styles,
+  lists, table and page break intact, and a .docx re-saved by LibreOffice
+  reads back correctly. The `docx-interop` CI job repeats this check.
 - Bridge: `python3 -m unittest` in `bridge/` passes (job forwarding, large
   jobs, concurrent jobs, failures, device-file output). Bonjour advertising
   was checked with a zeroconf browser. Not yet tried with a real printer.

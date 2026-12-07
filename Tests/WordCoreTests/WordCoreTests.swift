@@ -108,6 +108,23 @@ final class DocxReadTests: XCTestCase {
         try DocxWriter.write(doc).write(to: URL(fileURLWithPath: dir).appendingPathComponent("sample.docx"))
     }
 
+    /// Reads a .docx saved by another program (path in $WORDCORE_IMPORT_FILE)
+    /// and checks the sample text written by testExportSampleForExternalCheck.
+    func testImportExternallySavedSample() throws {
+        guard let path = ProcessInfo.processInfo.environment["WORDCORE_IMPORT_FILE"] else { return }
+        let pkg = try DocxReader.read(Data(contentsOf: URL(fileURLWithPath: path)))
+        let text = pkg.document.plainText
+        for s in ["Title Text", "plain bold red", "bullet item", "A2 & co"] { XCTAssertTrue(text.contains(s), s) }
+        XCTAssertTrue(pkg.document.blocks.contains(.pageBreak))
+        guard let bold = pkg.document.blocks.lazy.compactMap({ b -> Run? in
+            if case .paragraph(let p) = b { return p.runs.first { $0.text == "bold" } }
+            return nil
+        }).first else { return XCTFail("bold run missing") }
+        XCTAssertTrue(bold.bold)
+        let list = pkg.document.blocks.contains { if case .paragraph(let p) = $0 { return p.numberingId != nil && p.text == "bullet item" }; return false }
+        XCTAssertTrue(list, "list numbering lost")
+    }
+
     func testEscapeDropsInvalidControlChars() {
         XCTAssertEqual(DocxWriter.escape("a\u{01}b<\"&"), "ab&lt;&quot;&amp;")
     }

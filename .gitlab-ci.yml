@@ -23,6 +23,8 @@ docx-interop:
     - grep -q "Title Text" sample.txt && grep -q "bullet item" sample.txt && grep -q "A2 & co" sample.txt
     - soffice --headless --convert-to pdf sample.docx
     - test "$(grep -ao '/Type */Page[^s]' sample.pdf | wc -l)" -ge 2
+    - soffice --headless --convert-to docx:"MS Word 2007 XML" --outdir resaved sample.docx
+    - cd .. && WORDCORE_IMPORT_FILE=$PWD/out/resaved/sample.docx swift test --filter testImportExternallySavedSample
   artifacts:
     when: always
     paths: [out/]

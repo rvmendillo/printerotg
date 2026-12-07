@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import UniformTypeIdentifiers
 import WordCore
@@ -12,9 +13,12 @@ extension UTType {
     static let legacyDoc = UTType("com.microsoft.word.doc") ?? .data
 }
 
+let appLog = Logger(subsystem: "printotg", category: "documents")
+
 @main
 struct WriterApp: App {
     init() {
+        appLog.notice("types docx=\(UTType.docx.identifier, privacy: .public) doc=\(UTType.legacyDoc.identifier, privacy: .public) docxDynamic=\(UTType.docx.isDynamic, privacy: .public) byExt=\(UTType(filenameExtension: "docx")?.identifier ?? "nil", privacy: .public)")
         if ProcessInfo.processInfo.environment["UITEST_SEED_SAMPLE"] != nil { Self.seedSample() }
     }
 
@@ -52,34 +56,41 @@ struct WordFile: FileDocument {
     }
 
     init(configuration: ReadConfiguration) throws {
-        guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
         let type = configuration.contentType
-        if type.conforms(to: .docx) || type.conforms(to: .dotx) || type.conforms(to: .docm) {
-            let pkg = try DocxReader.read(data)
-            package = pkg
-            document = pkg.document
-        } else if type.conforms(to: .legacyDoc) {
-            // OLE compound files start D0 CF 11 E0. Some ".doc" files are really RTF or DOCX.
-            if data.starts(with: [0x50, 0x4B]) {
-                let pkg = try DocxReader.read(data)
-                package = pkg
-                document = pkg.document
-            } else if data.starts(with: Array("{\\rtf".utf8)) {
-                document = try AttributedConverter.document(from: Self.attributed(data, .rtf))
-            } else {
-                throw LegacyDocError.binaryWord97
-            }
-        } else if type.conforms(to: .rtf) {
-            document = try AttributedConverter.document(from: Self.attributed(data, .rtf))
-        } else {
-            let text = String(decoding: data, as: UTF8.self)
-            document = WordDocument(blocks: text.components(separatedBy: "\n").map {
-                .paragraph(Paragraph(runs: [Run(text: $0)]))
-            })
+        appLog.notice("read type=\(type.identifier, privacy: .public) size=\(configuration.file.regularFileContents?.count ?? -1, privacy: .public)")
+        do {
+            guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+            let loaded = try Self.load(data)
+            document = loaded.0
+            package = loaded.1
+        } catch {
+            appLog.error("read failed: \(String(describing: error), privacy: .public)")
+            throw error
         }
     }
 
+    /// Detects the format from the file's bytes, not its extension or type:
+    /// many ".doc" files are really RTF or DOCX, and some apps save DOCX with
+    /// odd type identifiers.
+    static func load(_ data: Data) throws -> (WordDocument, DocxPackage?) {
+        if data.starts(with: [0x50, 0x4B]) {                       // ZIP: .docx/.dotx/.docm
+            let pkg = try DocxReader.read(data)
+            return (pkg.document, pkg)
+        }
+        if data.starts(with: Array("{\\rtf".utf8)) {
+            return (AttributedConverter.document(from: try attributed(data, .rtf)), nil)
+        }
+        if data.starts(with: [0xD0, 0xCF, 0x11, 0xE0]) {           // OLE: Word 97–2003 binary
+            throw LegacyDocError.binaryWord97
+        }
+        let text = String(decoding: data, as: UTF8.self)
+        return (WordDocument(blocks: text.components(separatedBy: "\n").map {
+            .paragraph(Paragraph(runs: [Run(text: $0)]))
+        }), nil)
+    }
+
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        appLog.notice("write type=\(configuration.contentType.identifier, privacy: .public)")
         let type = configuration.contentType
         if type.conforms(to: .rtf) {
             let s = AttributedConverter.attributed(from: document)

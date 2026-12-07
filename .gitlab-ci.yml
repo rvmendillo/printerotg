@@ -10,6 +10,23 @@ core-tests:
     - swift build
     - swift test
 
+# Opens a .docx written by WordCore in LibreOffice, a third-party OOXML
+# reader, and checks the text, list and page break survive.
+docx-interop:
+  stage: test
+  image: swift:6.0
+  script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends libreoffice-writer-nogui >/dev/null
+    - mkdir -p out
+    - WORDCORE_EXPORT_DIR=$PWD/out swift test --filter testExportSampleForExternalCheck
+    - cd out && soffice --headless --convert-to txt:Text sample.docx && cat sample.txt
+    - grep -q "Title Text" sample.txt && grep -q "bullet item" sample.txt && grep -q "A2 & co" sample.txt
+    - soffice --headless --convert-to pdf sample.docx
+    - test "$(grep -ao '/Type */Page[^s]' sample.pdf | wc -l)" -ge 2
+  artifacts:
+    when: always
+    paths: [out/]
+
 bridge-tests:
   stage: test
   image: python:3.12

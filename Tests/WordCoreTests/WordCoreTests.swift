@@ -94,6 +94,20 @@ final class DocxReadTests: XCTestCase {
         XCTAssertEqual(try DocxReader.read(data).document, doc)
     }
 
+    /// Writes a sample .docx to $WORDCORE_EXPORT_DIR so CI can open it in
+    /// LibreOffice (see .gitlab-ci.yml). Does nothing when the variable is unset.
+    func testExportSampleForExternalCheck() throws {
+        guard let dir = ProcessInfo.processInfo.environment["WORDCORE_EXPORT_DIR"] else { return }
+        let doc = WordDocument(blocks: [
+            .paragraph(Paragraph(runs: [Run(text: "Title Text")], styleId: "Title")),
+            .paragraph(Paragraph(runs: [Run(text: "plain "), Run(text: "bold", bold: true), Run(text: " red", color: "FF0000")])),
+            .paragraph(Paragraph(runs: [Run(text: "bullet item")], numberingId: 1)),
+            .pageBreak,
+            .table(Table(rows: [[TableCell(paragraphs: [Paragraph(runs: [Run(text: "A2 & co")])])]])),
+        ], page: .a4, title: "Sample")
+        try DocxWriter.write(doc).write(to: URL(fileURLWithPath: dir).appendingPathComponent("sample.docx"))
+    }
+
     func testEscapeDropsInvalidControlChars() {
         XCTAssertEqual(DocxWriter.escape("a\u{01}b<\"&"), "ab&lt;&quot;&amp;")
     }

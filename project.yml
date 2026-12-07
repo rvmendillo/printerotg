@@ -1,0 +1,81 @@
+# Generate the Xcode project on a Mac:  brew install xcodegen && xcodegen
+name: PrinterOTGWriter
+options:
+  bundleIdPrefix: com.example.printerotg
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  WordCore:
+    path: .
+targets:
+  PrinterOTGWriter:
+    type: application
+    platform: iOS
+    sources: [App/Sources]
+    dependencies:
+      - package: WordCore
+      - target: PrinterOTGDriver
+        embed: true
+        codeSign: true
+    entitlements:
+      path: App/App.entitlements
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: PrinterOTG Writer
+        UILaunchScreen: {}
+        UISupportsDocumentBrowser: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Word Document
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - org.openxmlformats.wordprocessingml.document
+              - org.openxmlformats.wordprocessingml.template
+              - org.openxmlformats.wordprocessingml.document.macroenabled
+              - com.microsoft.word.doc
+              - public.rtf
+              - public.plain-text
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.openxmlformats.wordprocessingml.document
+            UTTypeDescription: Word Document
+            UTTypeConformsTo: [public.data, public.composite-content]
+            UTTypeTagSpecification:
+              public.filename-extension: [docx]
+              public.mime-type: [application/vnd.openxmlformats-officedocument.wordprocessingml.document]
+          - UTTypeIdentifier: org.openxmlformats.wordprocessingml.template
+            UTTypeDescription: Word Template
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [dotx]
+          - UTTypeIdentifier: org.openxmlformats.wordprocessingml.document.macroenabled
+            UTTypeDescription: Word Macro-Enabled Document
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [docm]
+          - UTTypeIdentifier: com.microsoft.word.doc
+            UTTypeDescription: Word 97-2003 Document
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [doc]
+              public.mime-type: [application/msword]
+        NSLocalNetworkUsageDescription: Finds and prints to printers on your network.
+  PrinterOTGDriver:
+    type: driver-extension
+    platform: iOS
+    sources: [App/PrinterDriver]
+    entitlements:
+      path: App/PrinterDriver/PrinterDriver.entitlements
+    info:
+      path: App/PrinterDriver/Info.plist
+    settings:
+      SDKROOT: driverkit
+      DRIVERKIT_DEPLOYMENT_TARGET: "22.0"
+  WordCoreTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/WordCoreTests]
+    dependencies:
+      - package: WordCore

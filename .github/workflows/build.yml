@@ -49,7 +49,16 @@ jobs:
 
   ui-tests:
     needs: core-tests
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Same configuration as the shipped .ipa, on iOS 18.
+          - { runner: macos-15, config: Release, name: ios18-release }
+          # iOS 17 (iPhone 13 may still run it), Xcode 15 image.
+          - { runner: macos-14, config: Release, name: ios17-release }
+    runs-on: ${{ matrix.runner }}
+    name: ui-tests (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
@@ -63,6 +72,7 @@ jobs:
           p=[x for x in d if x["name"]=="iPhone 16 Plus"] or d
           print(p[0]["udid"])')
           echo "Simulator: $SIM"
+          xcrun simctl list devices available | grep "$SIM"
           # While tests run, record the app's stacks every 20 s so a hang shows where it is stuck.
           mkdir -p ui-report/samples
           ( until xcrun simctl list devices booted | grep -q Booted; do sleep 2; done
@@ -79,6 +89,7 @@ jobs:
               sleep 10; done ) &
           xcodebuild test -project PrinterOTGWriter.xcodeproj -scheme PrinterOTGWriter \
             -destination "platform=iOS Simulator,id=$SIM" \
+            -configuration ${{ matrix.config }} \
             -resultBundlePath ui.xcresult CODE_SIGN_IDENTITY=- \
             > ui-report/xcodebuild.log; status=$?; grep -E "error:|Test Case|Executed|\*\* TEST" ui-report/xcodebuild.log; exit $status
       - name: Export screenshots and crash logs
@@ -92,5 +103,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ui-test-report
+          name: ui-test-report-${{ matrix.name }}
           path: ui-report

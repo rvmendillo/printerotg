@@ -12,6 +12,7 @@ targets:
     type: application
     platform: iOS
     sources: [App/Sources]
+    scheme: {}
     dependencies:
       - package: WordCore
       - target: PrinterOTGDriver

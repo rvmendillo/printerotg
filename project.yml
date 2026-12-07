@@ -16,7 +16,7 @@ targets:
       testTargets: [PrinterOTGWriterUITests]
     settings:
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-      MARKETING_VERSION: "1.1"
+      MARKETING_VERSION: "1.2"
       CURRENT_PROJECT_VERSION: "1"
       ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     dependencies:
@@ -39,6 +39,8 @@ targets:
               - org.openxmlformats.wordprocessingml.template
               - org.openxmlformats.wordprocessingml.document.macroenabled
               - com.microsoft.word.doc
+              - com.microsoft.word.dot
+              - com.microsoft.word.wordml
               - public.rtf
               - public.plain-text
         NSLocalNetworkUsageDescription: Finds and prints to printers on your network.
@@ -54,7 +56,9 @@ targets:
   WordCoreTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests/WordCoreTests]
+    sources:
+      - path: Tests/WordCoreTests
+        excludes: ["Corpus/**"]
     settings:
       GENERATE_INFOPLIST_FILE: YES
     dependencies:

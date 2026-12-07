@@ -9,6 +9,6 @@ let package = Package(
     ],
     targets: [
         .target(name: "WordCore"),
-        .testTarget(name: "WordCoreTests", dependencies: ["WordCore"]),
+        .testTarget(name: "WordCoreTests", dependencies: ["WordCore"], exclude: ["Corpus"]),
     ]
 )

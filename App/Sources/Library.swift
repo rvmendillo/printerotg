@@ -23,9 +23,20 @@ final class Library: ObservableObject {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
 
-    private static let extensions: Set<String> = ["docx", "dotx", "docm", "doc", "rtf", "txt"]
+    private static let extensions: Set<String> = ["docx", "dotx", "docm", "dotm", "doc", "rtf", "txt"]
 
-    init() { refresh() }
+    init() {
+        refresh()
+        // UI tests pass files as UITEST_IMPORT_n = "name|base64" to exercise importing.
+        let env = ProcessInfo.processInfo.environment
+        for key in env.keys.sorted() where key.hasPrefix("UITEST_IMPORT_") {
+            guard let v = env[key], let bar = v.firstIndex(of: "|"),
+                  let data = Data(base64Encoded: String(v[v.index(after: bar)...])) else { continue }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(String(v[..<bar]))
+            try? data.write(to: url)
+            importCopy(of: url, openAfter: false)
+        }
+    }
 
     func refresh() {
         let fm = FileManager.default
@@ -65,26 +76,83 @@ final class Library: ObservableObject {
     }
 
     /// Copies a file from Files, iCloud, another app or an "Open in" share
-    /// into the library. Security-scoped access is held only while copying.
+    /// into the library. The format is checked from the content; Word 97–2003
+    /// and Word 2003 XML files are converted to .docx on the way in.
     func importCopy(of source: URL, openAfter: Bool) {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-        let ext = source.pathExtension.isEmpty ? "docx" : source.pathExtension.lowercased()
-        // Files already in our folder (e.g. Inbox copies) are moved, not duplicated.
-        let target = freeURL(source.deletingPathExtension().lastPathComponent, ext)
+        Diagnostics.log("import \(source.lastPathComponent) scoped=\(scoped)")
+        var data: Data?
+        var readError: Error?
         var coordError: NSError?
-        var copyError: Error?
-        NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges, error: &coordError) { readURL in
-            do { try FileManager.default.copyItem(at: readURL, to: target) } catch { copyError = error }
+        // Coordinated read also downloads iCloud files that are not on the device yet.
+        NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges, error: &coordError) { url in
+            do { data = try Data(contentsOf: url) } catch { readError = error }
         }
-        if let e = coordError ?? copyError {
-            fail("Could not import \(source.lastPathComponent)", e)
+        if data == nil, coordError != nil || readError != nil { data = try? Data(contentsOf: source) }
+        guard let data else {
+            fail("Could not read \(source.lastPathComponent)", coordError ?? readError ?? CocoaError(.fileReadUnknown))
+            return
+        }
+        let name = source.deletingPathExtension().lastPathComponent
+        var ext = source.pathExtension.lowercased()
+        var bytes = data
+        let kind = DocumentIO.kind(of: data)
+        Diagnostics.log("import kind=\(kind) size=\(data.count)")
+        do {
+            switch kind {
+            case .docx:
+                if !["docx", "docm", "dotx", "dotm"].contains(ext) { ext = "docx" }
+                _ = try DocxReader.read(data)   // fail now, not when opening
+            case .rtf: ext = "rtf"
+            case .text: if ext != "txt" { ext = "txt" }
+            case .legacyDoc, .wordXML:
+                bytes = DocxWriter.write(try DocumentIO.load(data).0)
+                ext = "docx"
+            case .pdf, .unknown:
+                _ = try DocumentIO.load(data)
+            }
+        } catch {
+            fail("Could not open \(source.lastPathComponent)", error)
+            return
+        }
+        let target = freeURL(name, ext)
+        do {
+            try bytes.write(to: target, options: .atomic)
+        } catch {
+            fail("Could not save \(source.lastPathComponent)", error)
             return
         }
         Diagnostics.log("imported \(source.lastPathComponent) -> \(target.lastPathComponent)")
-        if source.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: source) }
+        if source.path.contains("/Inbox/") || source.path.contains("/tmp/") { try? FileManager.default.removeItem(at: source) }
         refresh()
-        if openAfter { open = items.first { $0.url == target } }
+        if openAfter { openSoon(target) }
+    }
+
+    /// Opens a document once any picker sheet has finished closing; a push
+    /// started during the sheet's dismissal can be dropped by SwiftUI.
+    private func openSoon(_ url: URL) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self else { return }
+            self.refresh()
+            if let item = self.items.first(where: { $0.url == url }) {
+                self.open = item
+                Diagnostics.log("opening \(url.lastPathComponent)")
+            }
+        }
+    }
+
+    /// Saves a generated document (mail merge, envelope, labels, compare) and opens it.
+    func add(_ doc: WordDocument, name: String) {
+        let url = freeURL(name, "docx")
+        do {
+            try DocxWriter.write(doc).write(to: url, options: .atomic)
+            refresh()
+            open = nil
+            openSoon(url)
+        } catch {
+            fail("Could not create \(name)", error)
+        }
     }
 
     func delete(_ item: Item) {
@@ -122,8 +190,13 @@ struct LibraryView: View {
         NavigationStack {
             List {
                 if library.items.isEmpty {
-                    ContentUnavailableView("No documents", systemImage: "doc.text",
-                                           description: Text("Tap New to start writing, or Import to copy a Word file into the app."))
+                    ContentUnavailableView {
+                        Label("No documents", systemImage: "doc.text")
+                    } description: {
+                        Text("Tap New to start writing, or Import to copy a Word file into the app. You can also share a file to PrinterOTG Writer from Files, Mail, WPS Office or OfficeSuite.")
+                    } actions: {
+                        Button("Import a Document") { importing = true }.buttonStyle(.borderedProminent)
+                    }
                 }
                 ForEach(library.items) { item in
                     Button { library.open = item } label: {
@@ -153,6 +226,7 @@ struct LibraryView: View {
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button { importing = true } label: { Label("Import", systemImage: "square.and.arrow.down") }
                         .labelStyle(.titleAndIcon)
+                        .accessibilityIdentifier("Import")
                     Spacer()
                     Button { library.newDocument() } label: { Label("New", systemImage: "square.and.pencil") }
                         .labelStyle(.titleAndIcon)
@@ -163,14 +237,14 @@ struct LibraryView: View {
             .navigationDestination(item: $library.open) { item in
                 EditorScreen(url: item.url).onDisappear { library.refresh() }
             }
-            // The picked files are copied into the library, then opened from there.
-            .fileImporter(isPresented: $importing, allowedContentTypes: UTType.openable, allowsMultipleSelection: true) { result in
-                switch result {
-                case .success(let urls):
+            // iOS copies the picked files for the app; they are then moved into
+            // the library and opened from there. Every file can be picked: the
+            // content, not the name, decides whether it opens.
+            .sheet(isPresented: $importing) {
+                DocumentPicker(types: UTType.anyFile, multiple: true) { urls in
                     for u in urls { library.importCopy(of: u, openAfter: urls.count == 1) }
-                case .failure(let e):
-                    library.error = e.localizedDescription
                 }
+                .ignoresSafeArea()
             }
             .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Name", text: $newName)

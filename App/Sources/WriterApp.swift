@@ -9,6 +9,8 @@ extension UTType {
     static let docm = UTType("org.openxmlformats.wordprocessingml.document.macroenabled") ?? .data
     static let legacyDoc = UTType("com.microsoft.word.doc") ?? .data
     static let openable: [UTType] = [.docx, .dotx, .docm, .legacyDoc, .rtf, .plainText]
+    /// The picker shows every file; the content decides whether it opens.
+    static let anyFile: [UTType] = [.item]
 }
 
 @main
@@ -41,25 +43,46 @@ struct WriterApp: App {
 }
 
 /// Reads and writes documents. The format is detected from the file's bytes,
-/// not its extension: many ".doc" files are really RTF or DOCX.
+/// not its extension: many ".doc" files are really RTF, HTML or DOCX.
 enum DocumentIO {
+    enum Kind: Equatable { case docx, rtf, legacyDoc, wordXML, text, pdf, unknown }
+
+    static func kind(of data: Data) -> Kind {
+        let head = [UInt8](data.prefix(4096))
+        if head.starts(with: [0x50, 0x4B, 0x03, 0x04]) || head.starts(with: [0x50, 0x4B]) { return .docx }
+        if head.starts(with: Array("{\\rtf".utf8)) { return .rtf }
+        if head.starts(with: [0xD0, 0xCF, 0x11, 0xE0]) { return .legacyDoc }
+        if head.starts(with: Array("%PDF".utf8)) { return .pdf }
+        let text = String(decoding: head, as: UTF8.self)
+        if text.contains("<w:wordDocument") || text.contains("schemas.microsoft.com/office/word/2003/wordml") { return .wordXML }
+        // Text: no NUL bytes and valid UTF-8 (allowing a cut at the end).
+        if !head.contains(0), String(data: Data(head.prefix(max(0, head.count - 4))), encoding: .utf8) != nil { return .text }
+        return .unknown
+    }
+
     static func load(_ data: Data) throws -> (WordDocument, DocxPackage?) {
-        if data.starts(with: [0x50, 0x4B]) {                       // ZIP: .docx/.dotx/.docm
+        switch kind(of: data) {
+        case .docx:
             let pkg = try DocxReader.read(data)
             return (pkg.document, pkg)
-        }
-        if data.starts(with: Array("{\\rtf".utf8)) {
+        case .rtf:
             let s = try NSAttributedString(data: data, options: [.documentType: NSAttributedString.DocumentType.rtf],
                                            documentAttributes: nil)
             return (AttributedConverter.document(from: s), nil)
+        case .legacyDoc:
+            return (try LegacyDocReader.read(data), nil)
+        case .wordXML:
+            return (try DocxReader.parseDocumentXML(data), nil)
+        case .text:
+            let text = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
+            return (WordDocument(blocks: text.components(separatedBy: "\n").map {
+                .paragraph(Paragraph(runs: $0.isEmpty ? [] : [Run(text: $0)]))
+            }), nil)
+        case .pdf:
+            throw OpenError.pdf
+        case .unknown:
+            throw OpenError.unknownFormat
         }
-        if data.starts(with: [0xD0, 0xCF, 0x11, 0xE0]) {           // OLE: Word 97–2003 binary
-            throw LegacyDocError.binaryWord97
-        }
-        let text = String(decoding: data, as: UTF8.self)
-        return (WordDocument(blocks: text.components(separatedBy: "\n").map {
-            .paragraph(Paragraph(runs: [Run(text: $0)]))
-        }), nil)
     }
 
     enum Format: String, CaseIterable, Identifiable {
@@ -94,9 +117,35 @@ enum DocumentIO {
     }
 }
 
-enum LegacyDocError: LocalizedError {
-    case binaryWord97
+enum OpenError: LocalizedError {
+    case pdf, unknownFormat
     var errorDescription: String? {
-        "This is a Word 97–2003 binary .doc file. Open it in Word, WPS Office or OfficeSuite and save it as .docx, then open it here."
+        switch self {
+        case .pdf: return "This is a PDF file. PDFs can be printed and shared, but not edited here."
+        case .unknownFormat: return "This file is not a Word, RTF or text document."
+        }
     }
+}
+
+extension LegacyDocError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .encrypted: return "This Word 97–2003 document is password-protected. Remove the password in Word, WPS Office or OfficeSuite, then open it here."
+        case .notCompoundFile, .noWordStream: return "This .doc file is not a Word document."
+        case .damaged(let part): return "This Word 97–2003 document is damaged (\(part))."
+        }
+    }
+}
+
+extension DocxError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .missingMainDocument: return "This file is a ZIP package but has no Word document inside."
+        case .xml(let m): return "The document text could not be read: \(m)"
+        }
+    }
+}
+
+extension ZipError: LocalizedError {
+    public var errorDescription: String? { "This Word file is damaged or incomplete (\(self)). Try saving it again in the app that made it." }
 }

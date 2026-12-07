@@ -10,6 +10,7 @@ final class EditorDocument: ObservableObject {
     let url: URL
     @Published var document = WordDocument(blocks: [.paragraph(Paragraph())])
     @Published var loadError: String?
+    @Published private(set) var loading = true
     @Published private(set) var lastSaved: Date?
     private(set) var package: DocxPackage?
     private var dirty = false
@@ -17,17 +18,30 @@ final class EditorDocument: ObservableObject {
 
     init(url: URL) {
         self.url = url
-        do {
-            let data = try Data(contentsOf: url)
-            Diagnostics.log("open \(url.lastPathComponent) size=\(data.count)")
-            let loaded = try DocumentIO.load(data)
+        Task { await load() }
+    }
+
+    /// Reads and parses off the main thread, so large files do not freeze the app.
+    private func load() async {
+        let url = self.url
+        let result: Result<(WordDocument, DocxPackage?), Error> = await Task.detached(priority: .userInitiated) {
+            Result {
+                let data = try Data(contentsOf: url)
+                Diagnostics.log("open \(url.lastPathComponent) size=\(data.count)")
+                return try DocumentIO.load(data)
+            }
+        }.value
+        switch result {
+        case .success(let loaded):
             document = loaded.0
             package = loaded.1
             if document.blocks.isEmpty { document.blocks = [.paragraph(Paragraph())] }
-        } catch {
+            Diagnostics.log("opened \(url.lastPathComponent) blocks=\(document.blocks.count)")
+        case .failure(let error):
             Diagnostics.log("open failed \(url.lastPathComponent): \(error)")
             loadError = error.localizedDescription
         }
+        loading = false
     }
 
     /// Called on every edit. Saves 1.5 s after the last change.
@@ -42,8 +56,15 @@ final class EditorDocument: ObservableObject {
         }
     }
 
+    /// Changes document-wide settings (page, header, sources…) and saves.
+    func update(_ f: (inout WordDocument) -> Void) {
+        var d = document
+        f(&d)
+        changed(d)
+    }
+
     func save() {
-        guard dirty, loadError == nil else { return }
+        guard dirty, loadError == nil, !loading else { return }
         do {
             try DocumentIO.data(document, package: package, as: DocumentIO.format(for: url)).write(to: url, options: .atomic)
             dirty = false
@@ -70,11 +91,31 @@ final class EditorDocument: ObservableObject {
 /// Edits the UITextView's text storage. Ribbon and keyboard-bar buttons call this.
 @MainActor
 final class EditorController: ObservableObject {
+    typealias K = AttributedConverter
     weak var textView: UITextView?
+    weak var zoomHost: ZoomHost?
     @Published var wordCount = 0
     @Published var readMode = false { didSet { textView?.isEditable = !readMode } }
     @Published var pageColor: UIColor = .systemBackground { didSet { textView?.backgroundColor = pageColor } }
+    @Published var zoom: CGFloat = 1 { didSet { zoomHost?.scale = zoom } }
+    /// While on, typing and deleting are recorded as tracked changes.
+    @Published var trackChanges = false
+    /// Mail merge recipients from a CSV file.
+    @Published var mergeFields: [String] = []
+    @Published var mergeRecords: [[String: String]] = []
     let speech = AVSpeechSynthesizer()
+
+    /// Name used for tracked changes and comments.
+    var reviewer: String {
+        get { UserDefaults.standard.string(forKey: "reviewerName") ?? UIDevice.current.name }
+        set { UserDefaults.standard.set(newValue, forKey: "reviewerName") }
+    }
+
+    static var now: String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f.string(from: Date())
+    }
 
     // MARK: Character formatting
 
@@ -116,9 +157,35 @@ final class EditorController: ObservableObject {
         }
     }
 
+    /// Superscript or subscript; nil returns to normal.
+    func setVerticalAlign(_ v: String?) {
+        apply { s, r in
+            s.enumerateAttributes(in: r) { a, sub, _ in
+                var font = a[.font] as? UIFont ?? .systemFont(ofSize: 11)
+                var half = "-"
+                if let old = a[K.vertKey] as? String {
+                    let parts = old.split(separator: "|").map(String.init)
+                    half = parts.count > 1 ? parts[1] : "-"
+                    font = font.withSize(Int(half).map { CGFloat($0) / 2 } ?? font.pointSize / 0.65)
+                } else {
+                    half = "\(Int((font.pointSize * 2).rounded()))"
+                }
+                if let v {
+                    s.addAttribute(K.vertKey, value: "\(v)|\(half)", range: sub)
+                    s.addAttribute(.baselineOffset, value: v == "superscript" ? font.pointSize * 0.35 : -font.pointSize * 0.15, range: sub)
+                    s.addAttribute(.font, value: font.withSize(font.pointSize * 0.65), range: sub)
+                } else {
+                    s.removeAttribute(K.vertKey, range: sub)
+                    s.removeAttribute(.baselineOffset, range: sub)
+                    s.addAttribute(.font, value: font, range: sub)
+                }
+            }
+        }
+    }
+
     func clearFormatting() {
         apply { s, r in
-            for k: NSAttributedString.Key in [.underlineStyle, .strikethroughStyle, .backgroundColor] { s.removeAttribute(k, range: r) }
+            for k: NSAttributedString.Key in [.underlineStyle, .strikethroughStyle, .backgroundColor, .baselineOffset, K.vertKey] { s.removeAttribute(k, range: r) }
             s.addAttribute(.foregroundColor, value: UIColor.label, range: r)
             s.addAttribute(.font, value: AttributedConverter.font(for: Run(text: ""), style: nil), range: r)
         }
@@ -133,10 +200,19 @@ final class EditorController: ObservableObject {
 
     func align(_ a: NSTextAlignment) {
         guard let r = paragraphRange else { return }
-        apply(range: r) { s, r in
+        mutateParagraphStyle(r) { $0.alignment = a }
+    }
+
+    func setHyphenation(_ on: Bool) {
+        guard let tv = textView else { return }
+        mutateParagraphStyle(NSRange(location: 0, length: tv.textStorage.length)) { $0.hyphenationFactor = on ? 1 : 0 }
+    }
+
+    private func mutateParagraphStyle(_ range: NSRange, _ f: @escaping (NSMutableParagraphStyle) -> Void) {
+        apply(range: range) { s, r in
             s.enumerateAttribute(.paragraphStyle, in: r) { v, sub, _ in
                 let ps = ((v as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-                ps.alignment = a
+                f(ps)
                 s.addAttribute(.paragraphStyle, value: ps, range: sub)
             }
         }
@@ -145,8 +221,8 @@ final class EditorController: ObservableObject {
     func setStyle(_ id: String?) {
         guard let r = paragraphRange else { return }
         apply(range: r) { s, r in
-            if let id { s.addAttribute(AttributedConverter.styleKey, value: id, range: r) }
-            else { s.removeAttribute(AttributedConverter.styleKey, range: r) }
+            if let id { s.addAttribute(K.styleKey, value: id, range: r) }
+            else { s.removeAttribute(K.styleKey, range: r) }
             s.addAttribute(.font, value: AttributedConverter.font(for: Run(text: ""), style: id), range: r)
         }
     }
@@ -163,7 +239,7 @@ final class EditorController: ObservableObject {
             loc = NSMaxRange(ns.lineRange(for: NSRange(location: loc, length: 0)))
         } while loc < NSMaxRange(whole)
         let current = tv.textStorage.length > whole.location
-            ? tv.textStorage.attribute(AttributedConverter.listKey, at: whole.location, effectiveRange: nil) as? String : nil
+            ? tv.textStorage.attribute(K.listKey, at: whole.location, effectiveRange: nil) as? String : nil
         let turningOff = current?.hasPrefix("\(numId):") == true
         tv.textStorage.beginEditing()
         // Work from the end so earlier offsets stay valid.
@@ -175,12 +251,12 @@ final class EditorController: ObservableObject {
             let len = max(0, line.length - (hasMarker ? 2 : 0))
             let body = NSRange(location: start, length: len)
             if turningOff {
-                if len > 0 { tv.textStorage.removeAttribute(AttributedConverter.listKey, range: body) }
+                if len > 0 { tv.textStorage.removeAttribute(K.listKey, range: body) }
             } else {
                 var attrs = tv.typingAttributes
-                attrs[AttributedConverter.listKey] = "\(numId):0"
+                attrs[K.listKey] = "\(numId):0"
                 tv.textStorage.insert(NSAttributedString(string: numId == 1 ? "•\t" : "–\t", attributes: attrs), at: start)
-                tv.textStorage.addAttribute(AttributedConverter.listKey, value: "\(numId):0",
+                tv.textStorage.addAttribute(K.listKey, value: "\(numId):0",
                                             range: NSRange(location: start, length: len + 2))
             }
         }
@@ -193,11 +269,18 @@ final class EditorController: ObservableObject {
     func insert(_ text: String, attributes extra: [NSAttributedString.Key: Any] = [:]) {
         guard let tv = textView else { return }
         var attrs = tv.typingAttributes
+        for k in K.objectKeys { attrs[k] = nil }
         // NSNull in `extra` means "remove this attribute".
         for (k, v) in extra { attrs[k] = v is NSNull ? nil : v }
+        if trackChanges { attrs[K.revKey] = revision("i") }
+        insert(NSAttributedString(string: text, attributes: attrs))
+    }
+
+    func insert(_ s: NSAttributedString) {
+        guard let tv = textView else { return }
         let r = tv.selectedRange
-        tv.textStorage.replaceCharacters(in: r, with: NSAttributedString(string: text, attributes: attrs))
-        tv.selectedRange = NSRange(location: r.location + (text as NSString).length, length: 0)
+        tv.textStorage.replaceCharacters(in: r, with: s)
+        tv.selectedRange = NSRange(location: r.location + s.length, length: 0)
         changed()
     }
 
@@ -209,7 +292,7 @@ final class EditorController: ObservableObject {
 
     func insertPageBreak() {
         insert((atLineStart ? "" : "\n") + AttributedConverter.pageBreak + "\n",
-               attributes: [AttributedConverter.styleKey: NSNull()])
+               attributes: [K.styleKey: NSNull()])
     }
 
     func insertTable(rows: Int, columns: Int) {
@@ -217,29 +300,305 @@ final class EditorController: ObservableObject {
         let row = (1...columns).map { "Cell \($0)" }.joined(separator: "\t")
         let body = (0..<rows).map { _ in row }.joined(separator: "\n")
         if !atLineStart { insert("\n") }
-        insert(body, attributes: [AttributedConverter.styleKey: "wc.table"])
-        insert("\n", attributes: [AttributedConverter.styleKey: NSNull()])
+        insert(body, attributes: [K.styleKey: "wc.table"])
+        insert("\n", attributes: [K.styleKey: NSNull()])
+    }
+
+    /// Inserts a picture; large photos are scaled down to keep files small.
+    func insertImage(_ image: UIImage) {
+        let maxSide: CGFloat = 1600
+        var img = image
+        if max(image.size.width, image.size.height) > maxSide {
+            let k = maxSide / max(image.size.width, image.size.height)
+            let size = CGSize(width: image.size.width * k, height: image.size.height * k)
+            img = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        }
+        let opaque = img.cgImage.map { [.none, .noneSkipLast, .noneSkipFirst].contains($0.alphaInfo) } ?? false
+        guard let data = opaque ? img.jpegData(compressionQuality: 0.85) : img.pngData() else { return }
+        // Shown at most 6 inches wide.
+        var w = img.size.width, h = img.size.height
+        if w > 432 { h = h * 432 / w; w = 432 }
+        let inline = InlineImage(data: data, ext: opaque ? "jpeg" : "png", widthEMU: Int(w * 12700), heightEMU: Int(h * 12700))
+        guard let tv = textView else { return }
+        var attrs = tv.typingAttributes
+        for k in K.objectKeys { attrs[k] = nil }
+        if trackChanges { attrs[K.revKey] = revision("i") }
+        let s = NSMutableAttributedString(attachment: ImageAttachment(inline))
+        s.addAttributes(attrs, range: NSRange(location: 0, length: s.length))
+        insert(s)
+    }
+
+    /// Makes the selection a link, or inserts the link text at the cursor.
+    func insertLink(_ url: String, text: String) {
+        guard let tv = textView, !url.isEmpty else { return }
+        var target = url.trimmingCharacters(in: .whitespaces)
+        if !target.contains(":") && !target.hasPrefix("#") { target = target.contains("@") ? "mailto:" + target : "https://" + target }
+        let linkAttrs: [NSAttributedString.Key: Any] = [.link: target, .foregroundColor: UIColor(hex: "0563C1")!,
+                                                         .underlineStyle: NSUnderlineStyle.single.rawValue]
+        if tv.selectedRange.length > 0 && text.isEmpty {
+            apply { s, r in s.addAttributes(linkAttrs, range: r) }
+        } else {
+            insert(text.isEmpty ? url : text, attributes: linkAttrs)
+        }
+    }
+
+    func insertEquation(_ linear: String) {
+        guard !linear.isEmpty else { return }
+        var r = Run(text: linear, italic: true, font: "Cambria Math")
+        r.mathXML = ""
+        insert(" ")
+        insert(AttributedConverter.run(r, base: textView?.typingAttributes.filter { $0.key == .paragraphStyle } ?? [:], style: nil))
+        insert(" ")
+    }
+
+    /// Footnote mark at the cursor.
+    func insertFootnote(id: Int) {
+        var r = Run(text: "*")
+        r.note = NoteRef(id: id)
+        r.verticalAlign = "superscript"
+        var base = textView?.typingAttributes.filter { $0.key == .paragraphStyle } ?? [:]
+        if trackChanges { base[K.revKey] = revision("i") }
+        insert(AttributedConverter.run(r, base: base, style: nil))
+        renumberNotes()
+    }
+
+    /// Note marks show 1, 2, 3… for footnotes and i, ii, iii… for endnotes.
+    func renumberNotes() {
+        guard let s = textView?.textStorage else { return }
+        var marks: [(NSRange, String)] = []
+        s.enumerateAttribute(K.noteKey, in: NSRange(location: 0, length: s.length)) { v, r, _ in
+            if let v = v as? String { marks.append((r, v)) }
+        }
+        var foot = 0, end = 0
+        let labels = marks.map { _, v -> String in
+            if v.hasSuffix(":e") { end += 1; return Self.roman(end) }
+            foot += 1
+            return "\(foot)"
+        }
+        var replaced = false
+        s.beginEditing()
+        for (i, (r, _)) in marks.enumerated().reversed() where (s.string as NSString).substring(with: r) != labels[i] {
+            let attrs = s.attributes(at: r.location, effectiveRange: nil)
+            s.replaceCharacters(in: r, with: NSAttributedString(string: labels[i], attributes: attrs))
+            replaced = true
+        }
+        s.endEditing()
+        if replaced { changed() }
+    }
+
+    static func roman(_ n: Int) -> String {
+        let table: [(Int, String)] = [(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"),
+                                      (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")]
+        var n = n, out = ""
+        for (v, r) in table { while n >= v { out += r; n -= v } }
+        return out
+    }
+
+    /// Ids of the footnotes still marked in the text.
+    var footnoteIds: [Int] {
+        guard let s = textView?.textStorage else { return [] }
+        var ids: [Int] = []
+        s.enumerateAttribute(K.noteKey, in: NSRange(location: 0, length: s.length)) { v, _, _ in
+            if let v = v as? String, !v.hasSuffix(":e"), let id = Int(v) { ids.append(id) }
+        }
+        return ids
+    }
+
+    /// The next free id for a field (fields with one id form one field).
+    var nextFieldId: Int {
+        guard let s = textView?.textStorage else { return 1 }
+        var maxId = 0
+        s.enumerateAttribute(K.fieldKey, in: NSRange(location: 0, length: s.length)) { v, _, _ in
+            if let v = v as? String, let id = Int(v.split(separator: "|")[0]) { maxId = max(maxId, id) }
+        }
+        return maxId + 1
+    }
+
+    func countFields(_ prefix: String) -> Int {
+        guard let s = textView?.textStorage else { return 0 }
+        var ids = Set<Int>()
+        s.enumerateAttribute(K.fieldKey, in: NSRange(location: 0, length: s.length)) { v, _, _ in
+            guard let v = v as? String, let bar = v.firstIndex(of: "|") else { return }
+            if v[v.index(after: bar)...].trimmingCharacters(in: .whitespaces).uppercased().hasPrefix(prefix.uppercased()) {
+                ids.insert(Int(v[..<bar]) ?? 0)
+            }
+        }
+        return ids.count
+    }
+
+    func insertCitation(_ source: Source) {
+        insert(source.citation, attributes: [K.fieldKey: "\(nextFieldId)| CITATION \(source.tag) \\l 1033 "])
+    }
+
+    func insertBibliography(_ sources: [Source]) {
+        let id = nextFieldId
+        if !atLineStart { insert("\n") }
+        insert("Bibliography\n", attributes: [K.styleKey: "Heading1", .font: K.font(for: Run(text: ""), style: "Heading1"),
+                                              K.fieldKey: "\(id)| BIBLIOGRAPHY "])
+        let lines = sources.sorted { $0.author.localizedCompare($1.author) == .orderedAscending }.map(\.reference)
+        insert((lines.isEmpty ? ["There are no sources in the current document."] : lines).joined(separator: "\n") + "\n",
+               attributes: [K.styleKey: NSNull(), .font: K.font(for: Run(text: ""), style: nil), K.fieldKey: "\(id)| BIBLIOGRAPHY "])
+    }
+
+    func insertCaption(label: String, text: String) {
+        let n = countFields("SEQ \(label)") + 1
+        if !atLineStart { insert("\n") }
+        let style: [NSAttributedString.Key: Any] = [K.styleKey: "Caption", .font: K.font(for: Run(text: ""), style: "Caption")]
+        insert("\(label) ", attributes: style)
+        insert("\(n)", attributes: style.merging([K.fieldKey: "\(nextFieldId)| SEQ \(label) \\* ARABIC "]) { $1 })
+        insert(text.isEmpty ? "\n" : ": \(text)\n", attributes: style)
+    }
+
+    func insertMergeField(_ name: String) {
+        insert(MailMerge.marker(name))
     }
 
     /// Builds a table of contents from Title / Heading 1 / Heading 2 paragraphs.
     func insertTableOfContents() {
-        guard let tv = textView else { return }
-        var lines: [String] = []
-        let s = tv.textStorage
+        let lines = headings.map { ($0.level == 2 ? "    " : "") + $0.text }
+        if !atLineStart { insert("\n") }
+        let id = nextFieldId
+        insert("Contents\n", attributes: [K.styleKey: "Heading1", .font: K.font(for: Run(text: ""), style: "Heading1")])
+        let body = lines.isEmpty ? "(Add Heading 1 or Heading 2 styles to build the contents.)" : lines.joined(separator: "\n")
+        insert(body + "\n", attributes: [K.styleKey: NSNull(), .font: K.font(for: Run(text: ""), style: nil),
+                                         K.fieldKey: "\(id)| TOC \\o \"1-3\" \\h \\z \\u "])
+    }
+
+    // MARK: Navigation
+
+    struct Heading: Identifiable { let id: Int; let text: String; let level: Int; let range: NSRange }
+
+    var headings: [Heading] {
+        guard let s = textView?.textStorage else { return [] }
+        var out: [Heading] = []
         (s.string as NSString).enumerateSubstrings(in: NSRange(location: 0, length: s.length), options: .byParagraphs) { sub, r, _, _ in
-            guard let sub, !sub.isEmpty, let style = s.attribute(AttributedConverter.styleKey, at: r.location, effectiveRange: nil) as? String
-            else { return }
+            guard let sub, !sub.isEmpty, let style = s.attribute(K.styleKey, at: r.location, effectiveRange: nil) as? String else { return }
             switch style {
-            case "Heading1", "Title": lines.append(sub)
-            case "Heading2": lines.append("    " + sub)
+            case "Title", "Heading1": out.append(Heading(id: r.location, text: sub, level: 1, range: r))
+            case "Heading2": out.append(Heading(id: r.location, text: sub, level: 2, range: r))
             default: break
             }
         }
-        if !atLineStart { insert("\n") }
-        insert("Contents\n", attributes: [AttributedConverter.styleKey: "Heading1",
-                                         .font: AttributedConverter.font(for: Run(text: ""), style: "Heading1")])
-        let body = lines.isEmpty ? "(Add Heading 1 or Heading 2 styles to build the contents.)" : lines.joined(separator: "\n")
-        insert(body + "\n", attributes: [.font: AttributedConverter.font(for: Run(text: ""), style: nil)])
+        return out
+    }
+
+    func select(_ r: NSRange) {
+        guard let tv = textView, NSMaxRange(r) <= tv.textStorage.length else { return }
+        tv.selectedRange = r
+        tv.scrollRangeToVisible(r)
+    }
+
+    // MARK: Comments
+
+    struct CommentSpan: Identifiable { let id: Int; let quote: String; let range: NSRange }
+
+    var commentSpans: [CommentSpan] {
+        guard let s = textView?.textStorage else { return [] }
+        var spans: [Int: NSRange] = [:]
+        s.enumerateAttribute(K.commentKey, in: NSRange(location: 0, length: s.length)) { v, r, _ in
+            guard let id = v as? Int else { return }
+            spans[id] = spans[id].map { NSUnionRange($0, r) } ?? r
+        }
+        return spans.map { CommentSpan(id: $0.key, quote: (s.string as NSString).substring(with: $0.value), range: $0.value) }
+            .sorted { $0.range.location < $1.range.location }
+    }
+
+    /// Marks the selection (or the word at the cursor) with a comment id.
+    func markComment(_ id: Int) -> Bool {
+        guard let tv = textView else { return false }
+        var r = tv.selectedRange
+        if r.length == 0 {
+            let ns = tv.textStorage.string as NSString
+            guard ns.length > 0 else { return false }
+            r = (ns as NSString).rangeOfComposedCharacterSequences(for: NSRange(location: min(r.location, ns.length - 1), length: 1))
+        }
+        apply(range: r) { s, r in s.addAttribute(K.commentKey, value: id, range: r) }
+        return true
+    }
+
+    func removeComment(_ id: Int) {
+        guard let s = textView?.textStorage else { return }
+        var ranges: [NSRange] = []
+        s.enumerateAttribute(K.commentKey, in: NSRange(location: 0, length: s.length)) { v, r, _ in
+            if v as? Int == id { ranges.append(r) }
+        }
+        s.beginEditing()
+        for r in ranges { s.removeAttribute(K.commentKey, range: r) }
+        s.endEditing()
+        changed()
+    }
+
+    // MARK: Tracked changes
+
+    func revision(_ kind: String) -> String { "\(kind)|\(reviewer)|\(Self.now)" }
+
+    /// Replaces text as a tracked change: deleted text stays, struck through;
+    /// new text is marked as inserted. Deleting your own insertion removes it.
+    func trackedReplace(_ range: NSRange, with text: String) {
+        guard let tv = textView else { return }
+        let s = tv.textStorage
+        var removed = 0
+        s.beginEditing()
+        if range.length > 0 {
+            s.enumerateAttribute(K.revKey, in: range, options: .reverse) { v, r, _ in
+                if let v = v as? String, v.hasPrefix("i|") {
+                    s.deleteCharacters(in: r)
+                    removed += r.length
+                } else if (v as? String)?.hasPrefix("d|") != true {
+                    s.addAttribute(K.revKey, value: revision("d"), range: r)
+                }
+            }
+        }
+        let at = range.location + range.length - removed
+        if !text.isEmpty {
+            var attrs = tv.typingAttributes
+            for k in K.objectKeys { attrs[k] = nil }
+            attrs[K.revKey] = revision("i")
+            s.insert(NSAttributedString(string: text, attributes: attrs), at: at)
+        }
+        s.endEditing()
+        tv.selectedRange = NSRange(location: text.isEmpty ? range.location : at + (text as NSString).length, length: 0)
+        changed()
+    }
+
+    /// Shows tracked changes and comments without changing the text.
+    func decorate() {
+        guard let tv = textView else { return }
+        let lm = tv.layoutManager
+        let s = tv.textStorage
+        let all = NSRange(location: 0, length: s.length)
+        for k: NSAttributedString.Key in [.backgroundColor, .underlineStyle, .underlineColor, .strikethroughStyle, .strikethroughColor, .foregroundColor] {
+            lm.removeTemporaryAttribute(k, forCharacterRange: all)
+        }
+        let insertColor = UIColor.systemTeal, deleteColor = UIColor.systemRed
+        s.enumerateAttribute(K.revKey, in: all) { v, r, _ in
+            guard let v = v as? String else { return }
+            if v.hasPrefix("i|") {
+                lm.addTemporaryAttributes([.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: insertColor,
+                                           .foregroundColor: insertColor], forCharacterRange: r)
+            } else {
+                lm.addTemporaryAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .strikethroughColor: deleteColor,
+                                           .foregroundColor: deleteColor], forCharacterRange: r)
+            }
+        }
+        s.enumerateAttribute(K.commentKey, in: all) { v, r, _ in
+            if v != nil { lm.addTemporaryAttribute(.backgroundColor, value: UIColor.systemOrange.withAlphaComponent(0.25), forCharacterRange: r) }
+        }
+    }
+
+    // MARK: Whole-document changes
+
+    /// Replaces the text view's content with `doc` (after accept/reject, mail merge…).
+    func reload(_ doc: WordDocument) {
+        guard let tv = textView else { return }
+        tv.attributedText = AttributedConverter.attributed(from: doc)
+        decorate()
+        changed()
+    }
+
+    func currentDocument(_ model: EditorDocument) -> WordDocument {
+        guard let tv = textView else { return model.document }
+        return AttributedConverter.document(from: tv.attributedText, keeping: model.document)
     }
 
     // MARK: Edit commands
@@ -254,17 +613,22 @@ final class EditorController: ObservableObject {
     func findAndReplace(_ find: String, _ replacement: String) -> Int {
         guard let tv = textView, !find.isEmpty else { return 0 }
         var count = 0
-        tv.textStorage.beginEditing()
         var search = NSRange(location: 0, length: tv.textStorage.length)
         while true {
             let r = (tv.textStorage.string as NSString).range(of: find, options: .caseInsensitive, range: search)
             if r.location == NSNotFound { break }
-            tv.textStorage.replaceCharacters(in: r, with: replacement)
+            if trackChanges {
+                tv.selectedRange = r
+                trackedReplace(r, with: replacement)
+                let next = NSMaxRange(tv.selectedRange)
+                search = NSRange(location: next, length: tv.textStorage.length - next)
+            } else {
+                tv.textStorage.replaceCharacters(in: r, with: replacement)
+                let next = r.location + (replacement as NSString).length
+                search = NSRange(location: next, length: tv.textStorage.length - next)
+            }
             count += 1
-            let next = r.location + (replacement as NSString).length
-            search = NSRange(location: next, length: tv.textStorage.length - next)
         }
-        tv.textStorage.endEditing()
         changed()
         return count
     }
@@ -305,10 +669,12 @@ final class EditorController: ObservableObject {
         speech.speak(AVSpeechUtterance(string: text))
     }
 
-    var selectedWord: String? {
-        guard let tv = textView, tv.selectedRange.length > 0 else { return nil }
+    var selectedText: String {
+        guard let tv = textView, tv.selectedRange.length > 0 else { return "" }
         return (tv.text as NSString).substring(with: tv.selectedRange)
     }
+
+    var selectedWord: String? { selectedText.isEmpty ? nil : selectedText }
 
     // MARK: Plumbing
 
@@ -353,6 +719,8 @@ struct EditorScreen: View {
             if let e = model.loadError {
                 ContentUnavailableView("Can't open this document", systemImage: "exclamationmark.triangle",
                                        description: Text(e))
+            } else if model.loading {
+                ProgressView("Opening…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Ribbon(model: model, controller: controller)
                 Divider()
@@ -362,9 +730,12 @@ struct EditorScreen: View {
         }
         .navigationTitle(url.deletingPathExtension().lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { Diagnostics.log("editor shown \(url.lastPathComponent) blocks=\(model.document.blocks.count)") }
+        .onAppear { Diagnostics.log("editor shown \(url.lastPathComponent)") }
         .onDisappear { model.save(); controller.speech.stopSpeaking(at: .immediate) }
         .onChange(of: phase) { _, p in if p != .active { model.save() } }
+        .onChange(of: model.loading) { _, loading in
+            if !loading { controller.trackChanges = model.document.trackChanges }
+        }
     }
 }
 
@@ -375,17 +746,42 @@ struct StatusBar: View {
     var body: some View {
         HStack {
             Text("\(controller.wordCount) words")
+            if controller.trackChanges { Text("· Tracking").foregroundStyle(.teal) }
             Spacer()
-            Text(model.document.page.widthTwips == 11906 ? "A4" : "Letter")
+            Text(PageSetupSheet.describe(model.document.page))
             if model.document.page.landscape { Text("· Landscape") }
+            if controller.zoom != 1 { Text("· \(Int(controller.zoom * 100))%") }
             Spacer()
             if let s = model.lastSaved { Text("Saved \(s.formatted(date: .omitted, time: .shortened))") }
         }
         .font(.caption2)
         .foregroundStyle(.secondary)
+        .lineLimit(1)
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
         .background(.bar)
+    }
+}
+
+/// Holds the text view and scales it for zoom; the text keeps its real sizes.
+final class ZoomHost: UIView {
+    let textView: UITextView
+    var scale: CGFloat = 1 { didSet { setNeedsLayout() } }
+
+    init(_ tv: UITextView) {
+        textView = tv
+        super.init(frame: .zero)
+        addSubview(tv)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        textView.transform = .identity
+        textView.bounds = CGRect(x: 0, y: 0, width: bounds.width / scale, height: bounds.height / scale)
+        textView.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        textView.transform = CGAffineTransform(scaleX: scale, y: scale)
     }
 }
 
@@ -393,21 +789,29 @@ struct RichTextView: UIViewRepresentable {
     @ObservedObject var model: EditorDocument
     let controller: EditorController
 
-    func makeUIView(context: Context) -> UITextView {
-        let tv = UITextView()
+    func makeUIView(context: Context) -> ZoomHost {
+        // TextKit 1, for tracked-change and comment decorations.
+        let tv = UITextView(usingTextLayoutManager: false)
         tv.attributedText = AttributedConverter.attributed(from: model.document)
         tv.delegate = context.coordinator
         tv.allowsEditingTextAttributes = true
         tv.textContainerInset = UIEdgeInsets(top: 24, left: 20, bottom: 24, right: 20)
         tv.backgroundColor = controller.pageColor
+        tv.linkTextAttributes = [.foregroundColor: UIColor(hex: "0563C1")!, .underlineStyle: NSUnderlineStyle.single.rawValue]
+        tv.accessibilityIdentifier = "document-text"
         controller.textView = tv
         tv.inputAccessoryView = FormatBar.make(controller)
+        let host = ZoomHost(tv)
+        host.scale = controller.zoom
+        controller.zoomHost = host
+        controller.renumberNotes()
+        controller.decorate()
         let count = Self.words(tv.text)
         DispatchQueue.main.async { controller.wordCount = count }
-        return tv
+        return host
     }
 
-    func updateUIView(_ uiView: UITextView, context: Context) {}
+    func updateUIView(_ uiView: ZoomHost, context: Context) {}
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -418,12 +822,31 @@ struct RichTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         let parent: RichTextView
         init(_ p: RichTextView) { parent = p }
+
+        func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            let c = parent.controller
+            guard MainActor.assumeIsolated({ c.trackChanges }) else { return true }
+            MainActor.assumeIsolated { c.trackedReplace(range, with: text) }
+            return false
+        }
+
+        func textViewDidChangeSelection(_ tv: UITextView) {
+            // Typing next to a note, link, picture or change must not extend it.
+            var a = tv.typingAttributes
+            var changed = false
+            for k in AttributedConverter.objectKeys where a[k] != nil { a[k] = nil; changed = true }
+            if a[.baselineOffset] != nil { a[.baselineOffset] = nil; changed = true }
+            if changed { tv.typingAttributes = a }
+        }
+
         func textViewDidChange(_ tv: UITextView) {
             let doc = AttributedConverter.document(from: tv.attributedText, keeping: parent.model.document)
             let count = RichTextView.words(tv.text)
+            let c = parent.controller
             Task { @MainActor in
                 parent.model.changed(doc)
-                parent.controller.wordCount = count
+                c.wordCount = count
+                c.decorate()
             }
         }
     }

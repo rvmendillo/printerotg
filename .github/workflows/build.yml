@@ -59,9 +59,13 @@ jobs:
           set -o pipefail
           # While tests run, record the app's stacks every 20 s so a hang shows where it is stuck.
           mkdir -p ui-report/samples
-          ( sleep 60; for i in $(seq 1 15); do
-              pgrep -x PrinterOTGWriter >/dev/null && sample PrinterOTGWriter 2 -file ui-report/samples/sample-$i.txt >/dev/null 2>&1
-              sleep 20; done ) &
+          ( for i in $(seq 1 120); do
+              if pid=$(pgrep -f 'PrinterOTGWriter.app/PrinterOTGWriter' | head -1) && [ -n "$pid" ]; then
+                sample "$pid" 2 -file ui-report/samples/sample-$i.txt >/dev/null 2>&1
+                xcrun simctl spawn booted log show --last 1m --style compact \
+                  --predicate 'process == "PrinterOTGWriter"' > ui-report/samples/log-$i.txt 2>&1
+              fi
+              sleep 10; done ) &
           xcodebuild test -project PrinterOTGWriter.xcodeproj -scheme PrinterOTGWriter \
             -destination 'platform=iOS Simulator,name=iPhone 16 Plus' \
             -resultBundlePath ui.xcresult CODE_SIGNING_ALLOWED=NO \

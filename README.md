@@ -9,8 +9,7 @@ network, and **USB-only printers through a USB-C OTG adapter**.
 |---|---|
 | `Sources/WordCore` | Platform-independent core: ZIP + inflate, DOCX reader/writer, page bitmaps, Epson ESC/P2 and PCL encoders, IPP request builder. |
 | `Tests/WordCoreTests` | Unit tests for the core (`swift test`). |
-| `App/Sources` | SwiftUI app: document browser, rich-text editor, pagination, print sheet, USB client. |
-| `App/PrinterDriver` | DriverKit extension that drives USB printer-class devices. |
+| `App/Sources` | SwiftUI app: document browser, rich-text editor, pagination, print sheet, print server setup. |
 | `bridge/` | PrinterOTG Bridge: shares a USB printer from a PC, Mac or Raspberry Pi so iPhones can print to it. |
 | `project.yml` | XcodeGen spec. Run `xcodegen` on a Mac to create the Xcode project. |
 
@@ -23,51 +22,29 @@ brew install xcodegen && xcodegen && open PrinterOTGWriter.xcodeproj
 
 ## Printing paths
 
-| Path | Devices | How |
-|---|---|---|
-| AirPrint | All iPhones and iPads | Pages render to PDF and go to `UIPrintInteractionController`. Also reaches USB printers shared from a Mac/PC or a CUPS box such as a Raspberry Pi. |
-| USB OTG | iPads with M1 or later, iPadOS 16+ | The PrinterOTG DriverKit extension claims the USB printer interface (class 7). The app rasterizes each page, encodes it as ESC/P2 (Epson) or PCL (generic), and sends it to the bulk-out endpoint. |
-| Raw 9100 | All | Same raster data over TCP, for network printers and USB-to-network print servers. |
-| IPP | All | PDF sent with an IPP Print-Job request. |
+| Path | How |
+|---|---|
+| USB printer via print server | The printer's USB cable goes into a USB print server box on the same Wi-Fi. **Print > Add Print Server** finds it (Bonjour, or a scan of port 9100 on the Wi-Fi subnet), prints a test page and saves it. The app rasterizes each page and sends Epson ESC/P2 or PCL straight to the printer through the box. No PC is involved. |
+| PrinterOTG Bridge | Same as above, with a Raspberry Pi or computer instead of a box (see below). |
+| AirPrint | Pages render to PDF and go to the iOS print dialog. |
+| IPP by address | PDF sent with an IPP Print-Job request. |
 
 The rasterize-on-device approach follows the way PrinterShare for Android
 works: the printer only receives dots, so no printer-side driver is needed.
 No PrinterShare code is used.
 
-### Sharing a USB printer with iPhones (PrinterOTG Bridge)
+### Why there is no USB-cable printing
 
-This is how App Store apps such as PrinterShare reach USB printers from an
-iPhone: a computer shares the printer over Wi-Fi. Plug the printer into any
-Windows, Mac, Linux or Raspberry Pi computer on the same network and run:
+iOS does not let apps send data to USB printers, on any iPhone, through
+Lightning or USB-C, and whether the app comes from the App Store or is
+sideloaded as an IPA. Only a jailbreak removes that limit. A print server
+box is the closest supported setup: plug it in once, then print over Wi-Fi.
+When buying one, check that it supports raw printing on TCP port 9100
+(often listed as "RAW", "JetDirect" or "Port 9100").
 
-```sh
-pip install zeroconf            # lets iPhones find the bridge automatically
-python3 bridge/printotg_bridge.py --list
-python3 bridge/printotg_bridge.py --printer /dev/usb/lp0 --language escp2
-```
-
-`--printer` takes a Linux device (`/dev/usb/lp0`), a CUPS or Windows queue
-name (Windows also needs `pip install pywin32`), or `usb:VVVV:PPPP` to talk
-to the USB printer directly with `pyusb` when no driver is installed. In the
-app, choose **Shared USB printer (Bridge)**. The bridge appears by name, and
-the app picks ESC/P2 or PCL from what the bridge advertises. Without
-`zeroconf`, choose **Network raw (port 9100)** and type the computer's IP
-address.
-
-The bridge has no authentication: anyone on the same network can send it
-print jobs. Run it on trusted networks only.
-
-### USB limits (read before shipping)
-
-- **iPhone cannot do USB printing.** iOS gives apps no USB host access and
-  iPhone does not run DriverKit. iPhone users print through AirPrint, a
-  print server, or a computer sharing the printer.
-- The `com.apple.developer.driverkit.transport.usb` entitlement must be
-  requested from Apple. Until Apple grants it, the extension does not load.
-- After installing, the user enables the driver in Settings.
-- ESC/P2 works on ESC/P2 dot-matrix printers and older Epson Stylus inkjets.
-  Some Epson inkjets from about 2008 onward accept only ESC/P-R, which is not
-  implemented yet. Those need AirPrint or a computer with Epson's driver.
+Older Epson inkjets and ESC/P2 dot-matrix printers print with
+**Epson ESC/P2**. Some Epson inkjets from about 2008 onward accept only
+ESC/P-R, which is not implemented yet. The test page shows which works.
 
 ## Formats
 
@@ -100,5 +77,5 @@ with Microsoft's Compatibility Pack.
 - Bridge: `python3 -m unittest` in `bridge/` passes (job forwarding, large
   jobs, concurrent jobs, failures, device-file output). Bonjour advertising
   was checked with a zeroconf browser. Not yet tried with a real printer.
-- App, DriverKit extension and real printers: **not yet built or tested.**
-  They need Xcode, an M-series iPad and the target printers.
+- App and real printers: **not yet built or tested.** They need Xcode (or
+  the GitLab macOS job), an iPhone, a print server and the target printers.

@@ -15,11 +15,6 @@ targets:
     scheme: {}
     dependencies:
       - package: WordCore
-      - target: PrinterOTGDriver
-        embed: true
-        codeSign: true
-    entitlements:
-      path: App/App.entitlements
     info:
       path: App/Info.plist
       properties:
@@ -64,17 +59,6 @@ targets:
               public.mime-type: [application/msword]
         NSLocalNetworkUsageDescription: Finds and prints to printers on your network.
         NSBonjourServices: [_pdl-datastream._tcp, _ipp._tcp]
-  PrinterOTGDriver:
-    type: driver-extension
-    platform: iOS
-    sources: [App/PrinterDriver]
-    entitlements:
-      path: App/PrinterDriver/PrinterDriver.entitlements
-    info:
-      path: App/PrinterDriver/Info.plist
-    settings:
-      SDKROOT: driverkit
-      DRIVERKIT_DEPLOYMENT_TARGET: "22.0"
   WordCoreTests:
     type: bundle.unit-test
     platform: iOS

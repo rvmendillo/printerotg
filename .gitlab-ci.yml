@@ -16,7 +16,7 @@ bridge-tests:
   script:
     - cd bridge && python -m unittest -v
 
-# iOS app + DriverKit extension. Needs a macOS runner: GitLab-hosted macOS
+# iOS app. Needs a macOS runner: GitLab-hosted macOS
 # runners (Premium/Ultimate) or your own Mac registered as a runner with the
 # tag below. Builds unsigned; signing needs your Apple certificates.
 ios-build:

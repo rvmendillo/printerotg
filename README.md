@@ -9,7 +9,7 @@ network, and **USB-only printers through a USB-C OTG adapter**.
 |---|---|
 | `Sources/WordCore` | Platform-independent core: ZIP + inflate, DOCX reader/writer, page bitmaps, Epson ESC/P2 and PCL encoders, IPP request builder. |
 | `Tests/WordCoreTests` | Unit tests for the core (`swift test`). |
-| `App/Sources` | SwiftUI app: document browser, rich-text editor, pagination, print sheet, print server setup. |
+| `App/Sources` | SwiftUI app: document library, Word-style ribbon editor, pagination, print sheet, print server setup. |
 | `bridge/` | PrinterOTG Bridge: shares a USB printer from a PC, Mac or Raspberry Pi so iPhones can print to it. |
 | `project.yml` | XcodeGen spec. Run `xcodegen` on a Mac to create the Xcode project. |
 
@@ -72,35 +72,78 @@ print jobs. Run it on trusted networks only.
 
 | Format | Open | Save |
 |---|---|---|
-| .docx / .dotx / .docm | Yes | .docx |
+| .docx / .docm / .dotx / .dotm | Yes | Same file |
+| .doc (Word 97–2003 binary) | Text, paragraphs, tables as text, page breaks; converted to .docx on import | .docx |
+| Word 2003 XML (.xml) | Yes; converted to .docx on import | .docx |
 | .rtf | Yes | Yes |
 | .txt | Yes | Yes |
-| .doc (Word 97–2003 binary) | No: the app asks the user to convert it | No |
-| .doc that is really RTF or DOCX | Yes | — |
+| PDF | No (shows a message) | Export |
 
-Saving a .docx keeps every original part (styles, images, headers and
-footers, comments, numbering, custom XML). Only the main document part is
-regenerated. The editor models paragraphs, styles, alignment, lists,
-bold/italic/underline/strike, font, size, colour, tables (as text grid),
-page breaks and page size. Content it does not model inside the body (images
-inline in text, fields, tracked changes, footnote references, content
-controls, SmartArt, equations) is **dropped from the body when you save an
-edited file**. Fixing that needs an element-preserving body model.
+The format is detected from the file content, not the name. Every file is
+copied into the app's own folder (On My iPhone > PrinterOTG Writer) before it
+is opened, so opening never depends on another app's file permission.
+
+The editor keeps, and writes back to .docx: paragraphs, styles, alignment,
+left indent, lists, bold/italic/underline/strike, superscript/subscript,
+font, size, colour, highlight, hyperlinks, pictures, footnotes (endnote marks
+are kept), comments, tracked changes, fields (table of contents, captions,
+citations, page numbers, merge fields), Office Math (kept unchanged while its
+text is unchanged), header and footer text, page numbers, watermark, page
+borders, columns, line numbers, hyphenation, bibliography sources, page size,
+orientation and all four margins. Text in text boxes is moved after the
+paragraph that holds the box. Tables are edited as a text grid.
+
+Saving a document that was opened from a file keeps every part this editor
+does not regenerate (styles, numbering, themes, fonts, endnotes, custom XML,
+glossary). Headers and footers are regenerated as text, so pictures inside an
+original header are not kept.
 
 Output is standard OOXML (`compatibilityMode` 15), so Word 2007 to 365, WPS
 Office, MobiSystems OfficeSuite and LibreOffice open it. Word 2003 opens it
 with Microsoft's Compatibility Pack.
 
+## Ribbon
+
+All eleven Word tabs: File, Home, Insert, Draw, Design, Layout, References,
+Mailings, Review, View, Help. Every command works:
+
+- **Insert**: page break, table, picture (Photos or Files), shapes, link,
+  comment, header, footer, page number, date and time, symbol, equation
+  (linear form).
+- **Draw**: pen and eraser (PencilKit, finger or Apple Pencil), ink to text
+  (handwriting recognition with Vision).
+- **Design**: document font, page colour, styles, watermark, page borders.
+- **Layout**: orientation, 16 paper sizes plus **custom size**, margin presets
+  plus **custom margins**, columns, breaks, line numbers, hyphenation.
+- **References**: table of contents, footnotes, citations with a source list,
+  bibliography, captions.
+- **Mailings**: mail merge from a CSV file, envelopes, labels (Avery 5160,
+  5163, L7160, L7163).
+- **Review**: spelling, define, word count, read aloud, comments, track
+  changes (accept/reject all), compare two documents.
+- **View**: read mode, page colour, print preview, navigation pane, zoom.
+
+Columns, line numbers, header, footer, page numbers, watermark, borders and
+footnotes show when printing or exporting to PDF; the editor shows one
+continuous column of text.
+
 ## Testing status
 
-- Core: `swift test` passes on Linux with Swift 6.0.3 (15 tests: ZIP,
-  inflate, CRC, DOCX read/write round trips, PackBits, dithering, ESC/P2,
-  PCL, IPP).
-- Interop: a .docx written by WordCore opens in LibreOffice with styles,
-  lists, table and page break intact, and a .docx re-saved by LibreOffice
-  reads back correctly. The `docx-interop` CI job repeats this check.
+- Core: `swift test` passes on Linux with Swift 6.0.3 (30 tests: ZIP,
+  inflate, CRC, DOCX read/write round trips of every feature above, package
+  rewrites, damaged-file recovery, Word 97 .doc reading, CSV, mail merge,
+  compare, labels, envelopes, PackBits, dithering, ESC/P2, PCL, IPP). A corpus
+  of files written by LibreOffice (.docx and .doc) and python-docx is read and
+  re-saved.
+- Interop: LibreOffice opens the rich sample written by WordCore and renders
+  the header, footer, page number, watermark, page borders, line numbers,
+  link, picture, tracked changes, caption and footnote. Equations could not
+  be checked because LibreOffice Math is not installed in CI.
+- App: built in GitHub Actions and run in the iOS Simulator by UI tests
+  (create and type, open a .docx, every ribbon tab, page break, import of
+  LibreOffice and python-docx files and a Word 97 .doc, custom page size,
+  header, track changes). Not yet tested on a real iPhone.
 - Bridge: `python3 -m unittest` in `bridge/` passes (job forwarding, large
   jobs, concurrent jobs, failures, device-file output). Bonjour advertising
   was checked with a zeroconf browser. Not yet tried with a real printer.
-- App and real printers: **not yet built or tested.** They need Xcode (or
-  the GitLab macOS job), an iPhone, a print server and the target printers.
+- Real printers: not yet tested.

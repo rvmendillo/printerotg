@@ -57,6 +57,11 @@ jobs:
       - name: Run UI tests in iPhone 16 Plus simulator
         run: |
           set -o pipefail
+          # While tests run, record the app's stacks every 20 s so a hang shows where it is stuck.
+          mkdir -p ui-report/samples
+          ( sleep 60; for i in $(seq 1 15); do
+              pgrep -x PrinterOTGWriter >/dev/null && sample PrinterOTGWriter 2 -file ui-report/samples/sample-$i.txt >/dev/null 2>&1
+              sleep 20; done ) &
           xcodebuild test -project PrinterOTGWriter.xcodeproj -scheme PrinterOTGWriter \
             -destination 'platform=iOS Simulator,name=iPhone 16 Plus' \
             -resultBundlePath ui.xcresult CODE_SIGNING_ALLOWED=NO \
@@ -67,6 +72,8 @@ jobs:
           mkdir -p ui-report/crashes
           xcrun xcresulttool export attachments --path ui.xcresult --output-path ui-report || true
           cp ~/Library/Logs/DiagnosticReports/PrinterOTGWriter* ui-report/crashes/ 2>/dev/null || true
+          xcrun simctl spawn booted log show --last 15m --style compact \
+            --predicate 'process == "PrinterOTGWriter"' > ui-report/app-log.txt 2>&1 || true
           ls -R ui-report
       - uses: actions/upload-artifact@v4
         if: always()

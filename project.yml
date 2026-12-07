@@ -30,7 +30,7 @@ targets:
         CFBundleDocumentTypes:
           - CFBundleTypeName: Word Document
             CFBundleTypeRole: Editor
-            LSHandlerRank: Alternate
+            LSHandlerRank: Default
             LSItemContentTypes:
               - org.openxmlformats.wordprocessingml.document
               - org.openxmlformats.wordprocessingml.template
@@ -38,29 +38,6 @@ targets:
               - com.microsoft.word.doc
               - public.rtf
               - public.plain-text
-        UTImportedTypeDeclarations:
-          - UTTypeIdentifier: org.openxmlformats.wordprocessingml.document
-            UTTypeDescription: Word Document
-            UTTypeConformsTo: [public.data, public.composite-content]
-            UTTypeTagSpecification:
-              public.filename-extension: [docx]
-              public.mime-type: [application/vnd.openxmlformats-officedocument.wordprocessingml.document]
-          - UTTypeIdentifier: org.openxmlformats.wordprocessingml.template
-            UTTypeDescription: Word Template
-            UTTypeConformsTo: [public.data]
-            UTTypeTagSpecification:
-              public.filename-extension: [dotx]
-          - UTTypeIdentifier: org.openxmlformats.wordprocessingml.document.macroenabled
-            UTTypeDescription: Word Macro-Enabled Document
-            UTTypeConformsTo: [public.data]
-            UTTypeTagSpecification:
-              public.filename-extension: [docm]
-          - UTTypeIdentifier: com.microsoft.word.doc
-            UTTypeDescription: Word 97-2003 Document
-            UTTypeConformsTo: [public.data]
-            UTTypeTagSpecification:
-              public.filename-extension: [doc]
-              public.mime-type: [application/msword]
         NSLocalNetworkUsageDescription: Finds and prints to printers on your network.
         NSBonjourServices: [_pdl-datastream._tcp, _ipp._tcp]
   PrinterOTGWriterUITests:

@@ -2,11 +2,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WordCore
 
+// Word file types are declared by iOS itself; the app must not redeclare
+// them, or the document browser refuses to open files ("Unable to Import
+// Document", DocumentManager error 1).
 extension UTType {
-    static let docx = UTType(importedAs: "org.openxmlformats.wordprocessingml.document")
-    static let dotx = UTType(importedAs: "org.openxmlformats.wordprocessingml.template")
-    static let docm = UTType(importedAs: "org.openxmlformats.wordprocessingml.document.macroenabled")
-    static let legacyDoc = UTType(importedAs: "com.microsoft.word.doc")
+    static let docx = UTType("org.openxmlformats.wordprocessingml.document") ?? .data
+    static let dotx = UTType("org.openxmlformats.wordprocessingml.template") ?? .data
+    static let docm = UTType("org.openxmlformats.wordprocessingml.document.macroenabled") ?? .data
+    static let legacyDoc = UTType("com.microsoft.word.doc") ?? .data
 }
 
 @main

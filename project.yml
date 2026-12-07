@@ -44,11 +44,15 @@ targets:
     type: bundle.ui-testing
     platform: iOS
     sources: [App/UITests]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: PrinterOTGWriter
   WordCoreTests:
     type: bundle.unit-test
     platform: iOS
     sources: [Tests/WordCoreTests]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - package: WordCore

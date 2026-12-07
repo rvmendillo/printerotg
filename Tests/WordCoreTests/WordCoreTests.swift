@@ -80,6 +80,7 @@ final class DocxReadTests: XCTestCase {
                 Run(text: "Mixed "), Run(text: "bold", bold: true),
                 Run(text: " under", underline: true, font: "Times New Roman"),
                 Run(text: "line1\nline2", strike: true, halfPoints: 28),
+                Run(text: " marked", highlight: "yellow"),
             ], alignment: .both)),
             .paragraph(Paragraph(runs: [Run(text: "bullet")], numberingId: 1)),
             .pageBreak,

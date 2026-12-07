@@ -91,6 +91,7 @@ public enum DocxWriter {
         if r.italic { rpr += "<w:i/>" }
         if r.strike { rpr += "<w:strike/>" }
         if let c = r.color { rpr += #"<w:color w:val="\#(escape(c))"/>"# }
+        if let h = r.highlight { rpr += #"<w:highlight w:val="\#(escape(h))"/>"# }
         if let s = r.halfPoints { rpr += #"<w:sz w:val="\#(s)"/><w:szCs w:val="\#(s)"/>"# }
         if r.underline { rpr += #"<w:u w:val="single"/>"# }
         var x = "<w:r>"

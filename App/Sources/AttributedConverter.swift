@@ -49,6 +49,7 @@ enum AttributedConverter {
             a[.font] = font(for: r, style: p.styleId)
             if r.underline { a[.underlineStyle] = NSUnderlineStyle.single.rawValue }
             if r.strike { a[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            if let h = r.highlight, let c = highlightColors[h] { a[.backgroundColor] = c }
             if let c = r.color, let ui = UIColor(hex: c) { a[.foregroundColor] = ui } else { a[.foregroundColor] = UIColor.label }
             s.append(NSAttributedString(string: r.text, attributes: a))
         }
@@ -146,12 +147,24 @@ enum AttributedConverter {
             run.underline = (a[.underlineStyle] as? Int ?? 0) != 0
             run.strike = (a[.strikethroughStyle] as? Int ?? 0) != 0
             if let c = a[.foregroundColor] as? UIColor, c != UIColor.label { run.color = c.hexString }
+            if let c = a[.backgroundColor] as? UIColor {
+                run.highlight = highlightColors.first { $0.value.hexString == c.hexString }?.key ?? "yellow"
+            }
             p.runs.append(run)
         }
         p.normalize()
         return p
     }
 }
+
+/// OOXML highlight names (a fixed palette in Word) and their screen colours.
+let highlightColors: [String: UIColor] = [
+    "yellow": UIColor(red: 1, green: 1, blue: 0, alpha: 1),
+    "green": UIColor(red: 0, green: 1, blue: 0, alpha: 1),
+    "cyan": UIColor(red: 0, green: 1, blue: 1, alpha: 1),
+    "magenta": UIColor(red: 1, green: 0, blue: 1, alpha: 1),
+    "lightGray": UIColor(red: 0.75, green: 0.75, blue: 0.75, alpha: 1),
+]
 
 extension UIColor {
     convenience init?(hex: String) {

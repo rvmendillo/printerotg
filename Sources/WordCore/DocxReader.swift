@@ -107,6 +107,8 @@ private final class DocumentXMLDelegate: NSObject, XMLParserDelegate {
         case "w:strike" where inRunProps: run?.strike = isOn(a)
         case "w:sz" where inRunProps: run?.halfPoints = Int(a["w:val"] ?? "")
         case "w:rFonts" where inRunProps: run?.font = a["w:ascii"] ?? a["w:hAnsi"]
+        case "w:highlight" where inRunProps:
+            if let h = a["w:val"], h != "none" { run?.highlight = h }
         case "w:color" where inRunProps:
             if let c = a["w:val"], c != "auto" { run?.color = c.uppercased() }
         case "w:t": inText = true; text = ""

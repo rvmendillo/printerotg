@@ -17,9 +17,12 @@ public struct Run: Equatable, Sendable {
     public var font: String?
     /// RGB hex without `#`, e.g. "FF0000".
     public var color: String?
+    /// Highlight colour name as OOXML `w:highlight` stores it, e.g. "yellow".
+    public var highlight: String?
 
     public init(text: String, bold: Bool = false, italic: Bool = false, underline: Bool = false,
-                strike: Bool = false, halfPoints: Int? = nil, font: String? = nil, color: String? = nil) {
+                strike: Bool = false, halfPoints: Int? = nil, font: String? = nil, color: String? = nil,
+                highlight: String? = nil) {
         self.text = text
         self.bold = bold
         self.italic = italic
@@ -28,11 +31,13 @@ public struct Run: Equatable, Sendable {
         self.halfPoints = halfPoints
         self.font = font
         self.color = color
+        self.highlight = highlight
     }
 
     func sameFormat(as other: Run) -> Bool {
         bold == other.bold && italic == other.italic && underline == other.underline &&
-            strike == other.strike && halfPoints == other.halfPoints && font == other.font && color == other.color
+            strike == other.strike && halfPoints == other.halfPoints && font == other.font && color == other.color &&
+            highlight == other.highlight
     }
 }
 

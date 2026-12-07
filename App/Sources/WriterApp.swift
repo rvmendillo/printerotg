@@ -2,83 +2,56 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WordCore
 
-// Word file types are declared by iOS itself; the app must not redeclare
-// them, or the document browser refuses to open files ("Unable to Import
-// Document", DocumentManager error 1).
+// Word file types are declared by iOS itself; the app must not redeclare them.
 extension UTType {
     static let docx = UTType("org.openxmlformats.wordprocessingml.document") ?? .data
     static let dotx = UTType("org.openxmlformats.wordprocessingml.template") ?? .data
     static let docm = UTType("org.openxmlformats.wordprocessingml.document.macroenabled") ?? .data
     static let legacyDoc = UTType("com.microsoft.word.doc") ?? .data
+    static let openable: [UTType] = [.docx, .dotx, .docm, .legacyDoc, .rtf, .plainText]
 }
-
 
 @main
 struct WriterApp: App {
+    @StateObject private var library = Library()
+
     init() {
         Diagnostics.log(Diagnostics.launchReport())
-        Diagnostics.log("types docx=\(UTType.docx.identifier) doc=\(UTType.legacyDoc.identifier) docxDynamic=\(UTType.docx.isDynamic) byExt=\(UTType(filenameExtension: "docx")?.identifier ?? "nil")")
         if ProcessInfo.processInfo.environment["UITEST_SEED_SAMPLE"] != nil { Self.seedSample() }
     }
 
-    /// UI tests only: puts a sample .docx in the app's Documents folder so the
-    /// test can open it through the document browser.
+    /// UI tests only: puts a sample .docx in the library.
     private static func seedSample() {
         let doc = WordDocument(blocks: [
             .paragraph(Paragraph(runs: [Run(text: "Quarterly Report", bold: true, halfPoints: 32)], styleId: "Heading1")),
             .paragraph(Paragraph(runs: [Run(text: "Plain and "), Run(text: "italic", italic: true), Run(text: " text.")])),
             .paragraph(Paragraph(runs: [Run(text: "First bullet")], numberingId: 1)),
         ], title: "Sample")
-        guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        try? DocxWriter.write(doc).write(to: dir.appendingPathComponent("Sample.docx"))
+        try? DocxWriter.write(doc).write(to: Library.folder.appendingPathComponent("Sample.docx"))
     }
 
     var body: some Scene {
-        DocumentGroup(newDocument: WordFile()) { config in
-            EditorScreen(file: config.$document)
+        WindowGroup {
+            LibraryView()
+                .environmentObject(library)
+                // Files shared from Files, Mail, WPS Office, OfficeSuite… ("Open in").
+                .onOpenURL { url in library.importCopy(of: url, openAfter: true) }
         }
     }
 }
 
-/// File wrapper for every format the app opens. .docx/.dotx/.docm keep their
-/// original package so unsupported parts survive saving; .doc (Word 97–2003
-/// binary) is detected and the user is told to convert it (see README).
-struct WordFile: FileDocument {
-    static var readableContentTypes: [UTType] { [.docx, .dotx, .docm, .legacyDoc, .rtf, .plainText] }
-    static var writableContentTypes: [UTType] { [.docx, .rtf, .plainText] }
-
-    var document: WordDocument
-    var package: DocxPackage?
-
-    init() {
-        Diagnostics.log("new document")
-        document = WordDocument(blocks: [.paragraph(Paragraph())])
-    }
-
-    init(configuration: ReadConfiguration) throws {
-        let type = configuration.contentType
-        Diagnostics.log("read type=\(type.identifier) size=\(configuration.file.regularFileContents?.count ?? -1)")
-        do {
-            guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
-            let loaded = try Self.load(data)
-            document = loaded.0
-            package = loaded.1
-        } catch {
-            Diagnostics.log("read failed: \(String(describing: error))")
-            throw error
-        }
-    }
-
-    /// Detects the format from the file's bytes, not its extension or type:
-    /// many ".doc" files are really RTF or DOCX, and some apps save DOCX with
-    /// odd type identifiers.
+/// Reads and writes documents. The format is detected from the file's bytes,
+/// not its extension: many ".doc" files are really RTF or DOCX.
+enum DocumentIO {
     static func load(_ data: Data) throws -> (WordDocument, DocxPackage?) {
         if data.starts(with: [0x50, 0x4B]) {                       // ZIP: .docx/.dotx/.docm
             let pkg = try DocxReader.read(data)
             return (pkg.document, pkg)
         }
         if data.starts(with: Array("{\\rtf".utf8)) {
-            return (AttributedConverter.document(from: try attributed(data, .rtf)), nil)
+            let s = try NSAttributedString(data: data, options: [.documentType: NSAttributedString.DocumentType.rtf],
+                                           documentAttributes: nil)
+            return (AttributedConverter.document(from: s), nil)
         }
         if data.starts(with: [0xD0, 0xCF, 0x11, 0xE0]) {           // OLE: Word 97–2003 binary
             throw LegacyDocError.binaryWord97
@@ -89,29 +62,41 @@ struct WordFile: FileDocument {
         }), nil)
     }
 
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        Diagnostics.log("write type=\(configuration.contentType.identifier)")
-        let type = configuration.contentType
-        if type.conforms(to: .rtf) {
-            let s = AttributedConverter.attributed(from: document)
-            let data = try s.data(from: NSRange(location: 0, length: s.length),
-                                  documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
-            return FileWrapper(regularFileWithContents: data)
-        }
-        if type.conforms(to: .plainText) {
-            return FileWrapper(regularFileWithContents: Data(document.plainText.utf8))
-        }
-        return FileWrapper(regularFileWithContents: DocxWriter.write(document, basedOn: package))
+    enum Format: String, CaseIterable, Identifiable {
+        case docx = "Word Document (.docx)"
+        case rtf = "Rich Text (.rtf)"
+        case txt = "Plain Text (.txt)"
+        case pdf = "PDF (.pdf)"
+        var id: String { rawValue }
+        var ext: String { switch self { case .docx: "docx"; case .rtf: "rtf"; case .txt: "txt"; case .pdf: "pdf" } }
     }
 
-    private static func attributed(_ data: Data, _ type: NSAttributedString.DocumentType) throws -> NSAttributedString {
-        try NSAttributedString(data: data, options: [.documentType: type], documentAttributes: nil)
+    static func data(_ doc: WordDocument, package: DocxPackage?, as format: Format) throws -> Data {
+        switch format {
+        case .docx: return DocxWriter.write(doc, basedOn: package)
+        case .txt: return Data(doc.plainText.utf8)
+        case .pdf: return PageRenderer.pdf(doc)
+        case .rtf:
+            let s = AttributedConverter.attributed(from: doc)
+            return try s.data(from: NSRange(location: 0, length: s.length),
+                              documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+        }
+    }
+
+    /// Format to save back to, from the file's extension. Anything that is
+    /// not RTF or text is saved as .docx.
+    static func format(for url: URL) -> Format {
+        switch url.pathExtension.lowercased() {
+        case "rtf": return .rtf
+        case "txt": return .txt
+        default: return .docx
+        }
     }
 }
 
 enum LegacyDocError: LocalizedError {
     case binaryWord97
     var errorDescription: String? {
-        "This is a Word 97–2003 binary .doc file. Open it in Word, WPS Office or OfficeSuite and save as .docx, then open it here."
+        "This is a Word 97–2003 binary .doc file. Open it in Word, WPS Office or OfficeSuite and save it as .docx, then open it here."
     }
 }

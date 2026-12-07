@@ -58,6 +58,10 @@ jobs:
         run: |
           # While tests run, record the app's stacks every 20 s so a hang shows where it is stuck.
           mkdir -p ui-report/samples
+          ( until xcrun simctl list devices booted | grep -q Booted; do sleep 2; done
+            xcrun simctl spawn booted log stream --style compact \
+              --predicate 'subsystem == "printotg" OR (process == "PrinterOTGWriter" AND messageType >= error) OR eventMessage CONTAINS[c] "DocumentManager"' \
+              > ui-report/app-stream.txt 2>&1 ) &
           ( for i in $(seq 1 120); do
               if pid=$(pgrep -f 'PrinterOTGWriter.app/PrinterOTGWriter' | head -1) && [ -n "$pid" ]; then
                 sample "$pid" 2 -file ui-report/samples/sample-$i.txt >/dev/null 2>&1
@@ -76,8 +80,7 @@ jobs:
           mkdir -p ui-report/crashes
           xcrun xcresulttool export attachments --path ui.xcresult --output-path ui-report || true
           cp ~/Library/Logs/DiagnosticReports/PrinterOTGWriter* ui-report/crashes/ 2>/dev/null || true
-          grep -h "printotg" ui-report/samples/log-*.txt | sort -u > ui-report/app-log.txt || true
-          cat ui-report/app-log.txt
+          grep -v "dt.xctest" ui-report/app-stream.txt | cut -c1-400 | tail -150 || true
           ls -R ui-report
       - uses: actions/upload-artifact@v4
         if: always()

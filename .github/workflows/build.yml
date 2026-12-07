@@ -56,7 +56,6 @@ jobs:
       - run: xcodegen
       - name: Run UI tests in iPhone 16 Plus simulator
         run: |
-          set -o pipefail
           # While tests run, record the app's stacks every 20 s so a hang shows where it is stuck.
           mkdir -p ui-report/samples
           ( for i in $(seq 1 120); do
@@ -69,7 +68,7 @@ jobs:
           xcodebuild test -project PrinterOTGWriter.xcodeproj -scheme PrinterOTGWriter \
             -destination 'platform=iOS Simulator,name=iPhone 16 Plus' \
             -resultBundlePath ui.xcresult CODE_SIGNING_ALLOWED=NO \
-            | grep -E "error:|Test Case|Executed|\*\* TEST" 
+            > ui-report/xcodebuild.log; status=$?; grep -E "error:|Test Case|Executed|\*\* TEST" ui-report/xcodebuild.log; exit $status
       - name: Export screenshots and crash logs
         if: always()
         run: |

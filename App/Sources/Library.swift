@@ -152,8 +152,10 @@ struct LibraryView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button { importing = true } label: { Label("Import", systemImage: "square.and.arrow.down") }
+                        .labelStyle(.titleAndIcon)
                     Spacer()
                     Button { library.newDocument() } label: { Label("New", systemImage: "square.and.pencil") }
+                        .labelStyle(.titleAndIcon)
                         .accessibilityIdentifier("New Document")
                 }
             }

@@ -11,6 +11,22 @@ extension UTType {
 
 @main
 struct WriterApp: App {
+    init() {
+        if ProcessInfo.processInfo.environment["UITEST_SEED_SAMPLE"] != nil { Self.seedSample() }
+    }
+
+    /// UI tests only: puts a sample .docx in the app's Documents folder so the
+    /// test can open it through the document browser.
+    private static func seedSample() {
+        let doc = WordDocument(blocks: [
+            .paragraph(Paragraph(runs: [Run(text: "Quarterly Report", bold: true, halfPoints: 32)], styleId: "Heading1")),
+            .paragraph(Paragraph(runs: [Run(text: "Plain and "), Run(text: "italic", italic: true), Run(text: " text.")])),
+            .paragraph(Paragraph(runs: [Run(text: "First bullet")], numberingId: 1)),
+        ], title: "Sample")
+        guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        try? DocxWriter.write(doc).write(to: dir.appendingPathComponent("Sample.docx"))
+    }
+
     var body: some Scene {
         DocumentGroup(newDocument: WordFile()) { config in
             EditorScreen(file: config.$document)

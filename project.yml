@@ -11,8 +11,12 @@ targets:
   PrinterOTGWriter:
     type: application
     platform: iOS
-    sources: [App/Sources]
-    scheme: {}
+    sources: [App/Sources, App/Assets.xcassets]
+    scheme:
+      testTargets: [PrinterOTGWriterUITests]
+    settings:
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     dependencies:
       - package: WordCore
     info:
@@ -59,6 +63,12 @@ targets:
               public.mime-type: [application/msword]
         NSLocalNetworkUsageDescription: Finds and prints to printers on your network.
         NSBonjourServices: [_pdl-datastream._tcp, _ipp._tcp]
+  PrinterOTGWriterUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [App/UITests]
+    dependencies:
+      - target: PrinterOTGWriter
   WordCoreTests:
     type: bundle.unit-test
     platform: iOS

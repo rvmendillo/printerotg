@@ -46,3 +46,29 @@ jobs:
         with:
           name: PrinterOTGWriter-unsigned-ipa
           path: PrinterOTGWriter-unsigned.ipa
+
+  ui-tests:
+    needs: core-tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen
+      - name: Run UI tests in iPhone 16 Plus simulator
+        run: |
+          set -o pipefail
+          xcodebuild test -project PrinterOTGWriter.xcodeproj -scheme PrinterOTGWriter \
+            -destination 'platform=iOS Simulator,name=iPhone 16 Plus' \
+            -resultBundlePath ui.xcresult CODE_SIGNING_ALLOWED=NO | tail -150
+      - name: Export screenshots and crash logs
+        if: always()
+        run: |
+          mkdir -p ui-report/crashes
+          xcrun xcresulttool export attachments --path ui.xcresult --output-path ui-report || true
+          cp ~/Library/Logs/DiagnosticReports/PrinterOTGWriter* ui-report/crashes/ 2>/dev/null || true
+          ls -R ui-report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-test-report
+          path: ui-report

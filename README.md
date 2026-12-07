@@ -93,7 +93,7 @@ with Microsoft's Compatibility Pack.
 
 ## Testing status
 
-- Core: `swift test` passes on Linux with Swift 6.0.3 (16 tests: ZIP,
+- Core: `swift test` passes on Linux with Swift 6.0.3 (15 tests: ZIP,
   inflate, CRC, DOCX read/write round trips, PackBits, dithering, ESC/P2,
   PCL, IPP).
 - Interop: a .docx written by WordCore opens in LibreOffice with styles,

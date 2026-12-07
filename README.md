@@ -46,6 +46,28 @@ Older Epson inkjets and ESC/P2 dot-matrix printers print with
 **Epson ESC/P2**. Some Epson inkjets from about 2008 onward accept only
 ESC/P-R, which is not implemented yet. The test page shows which works.
 
+### Sharing a USB printer with iPhones (PrinterOTG Bridge)
+
+This is how App Store apps such as PrinterShare reach USB printers from an
+iPhone: a computer shares the printer over Wi-Fi. Plug the printer into any
+Windows, Mac, Linux or Raspberry Pi computer on the same network and run:
+
+```sh
+pip install zeroconf            # lets iPhones find the bridge automatically
+python3 bridge/printotg_bridge.py --list
+python3 bridge/printotg_bridge.py --printer /dev/usb/lp0 --language escp2
+```
+
+`--printer` takes a Linux device (`/dev/usb/lp0`), a CUPS or Windows queue
+name (Windows also needs `pip install pywin32`), or `usb:VVVV:PPPP` to talk
+to the USB printer directly with `pyusb` when no driver is installed. In the
+app, choose **Print > Add Print Server**. The bridge appears by name, and
+the app picks ESC/P2 or PCL from what the bridge advertises. Without
+`zeroconf`, use **Scan network** or type the computer's IP address.
+
+The bridge has no authentication: anyone on the same network can send it
+print jobs. Run it on trusted networks only.
+
 ## Formats
 
 | Format | Open | Save |

@@ -59,7 +59,8 @@ jobs:
           set -o pipefail
           xcodebuild test -project PrinterOTGWriter.xcodeproj -scheme PrinterOTGWriter \
             -destination 'platform=iOS Simulator,name=iPhone 16 Plus' \
-            -resultBundlePath ui.xcresult CODE_SIGNING_ALLOWED=NO | tail -150
+            -resultBundlePath ui.xcresult CODE_SIGNING_ALLOWED=NO \
+            | grep -E "error:|Test Case|Executed|\*\* TEST" 
       - name: Export screenshots and crash logs
         if: always()
         run: |

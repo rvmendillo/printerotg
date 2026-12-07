@@ -1,0 +1,34 @@
+stages:
+  - test
+  - build
+
+# Core library: compiles and runs the unit tests on Linux (any GitLab plan).
+core-tests:
+  stage: test
+  image: swift:6.0
+  script:
+    - swift build
+    - swift test
+
+# iOS app + DriverKit extension. Needs a macOS runner: GitLab-hosted macOS
+# runners (Premium/Ultimate) or your own Mac registered as a runner with the
+# tag below. Builds unsigned; signing needs your Apple certificates.
+ios-build:
+  stage: build
+  tags:
+    - saas-macos-medium-m1
+  image: macos-14-xcode-15
+  needs: [core-tests]
+  script:
+    - brew install xcodegen
+    - xcodegen
+    - swift test
+    - >
+      xcodebuild -project PrinterOTGWriter.xcodeproj -scheme PrinterOTGWriter
+      -destination 'generic/platform=iOS' -configuration Release
+      CODE_SIGNING_ALLOWED=NO build
+  artifacts:
+    when: always
+    paths:
+      - PrinterOTGWriter.xcodeproj
+    expire_in: 1 week

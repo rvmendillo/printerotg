@@ -100,18 +100,6 @@ struct EditorScreen: View {
                     Button("Heading 1") { controller.setStyle("Heading1") }
                     Button("Heading 2") { controller.setStyle("Heading2") }
                 }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Button { controller.toggle(.traitBold) } label: { Image(systemName: "bold") }
-                    Button { controller.toggle(.traitItalic) } label: { Image(systemName: "italic") }
-                    Button { controller.toggleAttribute(.underlineStyle) } label: { Image(systemName: "underline") }
-                    Button { controller.toggleAttribute(.strikethroughStyle) } label: { Image(systemName: "strikethrough") }
-                    Menu { ForEach([8, 10, 11, 12, 14, 18, 24, 36], id: \.self) { s in Button("\(s) pt") { controller.setSize(CGFloat(s)) } } }
-                        label: { Image(systemName: "textformat.size") }
-                    Button { controller.align(.left) } label: { Image(systemName: "text.alignleft") }
-                    Button { controller.align(.center) } label: { Image(systemName: "text.aligncenter") }
-                    Button { controller.align(.right) } label: { Image(systemName: "text.alignright") }
-                    Button { controller.align(.justified) } label: { Image(systemName: "text.justify") }
-                }
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button { showFind = true } label: { Image(systemName: "magnifyingglass") }
                     Button { showPrint = true } label: { Image(systemName: "printer") }
@@ -139,6 +127,7 @@ struct RichTextView: UIViewRepresentable {
         tv.allowsEditingTextAttributes = true
         tv.textContainerInset = UIEdgeInsets(top: 24, left: 20, bottom: 24, right: 20)
         controller.textView = tv
+        tv.inputAccessoryView = FormatBar.make(controller)
         controller.wordCount = Self.words(tv.text)
         return tv
     }
@@ -158,5 +147,43 @@ struct RichTextView: UIViewRepresentable {
             parent.file.document = AttributedConverter.document(from: tv.attributedText, keeping: parent.file.document)
             Task { @MainActor in parent.controller.wordCount = RichTextView.words(tv.text) }
         }
+    }
+}
+
+/// Formatting bar shown above the keyboard. Built in UIKit because SwiftUI's
+/// keyboard toolbar does not attach to a UITextView.
+@MainActor
+enum FormatBar {
+    static func make(_ c: EditorController) -> UIView {
+        func button(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> UIBarButtonItem {
+            let b = UIBarButtonItem(image: UIImage(systemName: symbol), primaryAction: UIAction { _ in action() })
+            b.accessibilityLabel = label
+            return b
+        }
+        let sizes = UIMenu(title: "Font Size", children: [8, 10, 11, 12, 14, 18, 24, 36].map { s in
+            UIAction(title: "\(s) pt") { _ in c.setSize(CGFloat(s)) }
+        })
+        let size = UIBarButtonItem(image: UIImage(systemName: "textformat.size"), menu: sizes)
+        size.accessibilityLabel = "Font Size"
+        let align = UIMenu(title: "Alignment", children: [
+            UIAction(title: "Left", image: UIImage(systemName: "text.alignleft")) { _ in c.align(.left) },
+            UIAction(title: "Center", image: UIImage(systemName: "text.aligncenter")) { _ in c.align(.center) },
+            UIAction(title: "Right", image: UIImage(systemName: "text.alignright")) { _ in c.align(.right) },
+            UIAction(title: "Justify", image: UIImage(systemName: "text.justify")) { _ in c.align(.justified) },
+        ])
+        let alignItem = UIBarButtonItem(image: UIImage(systemName: "text.alignleft"), menu: align)
+        alignItem.accessibilityLabel = "Alignment"
+        let flex = UIBarButtonItem.flexibleSpace()
+        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+        bar.items = [
+            button("bold", "Bold") { c.toggle(.traitBold) }, flex,
+            button("italic", "Italic") { c.toggle(.traitItalic) }, flex,
+            button("underline", "Underline") { c.toggleAttribute(.underlineStyle) }, flex,
+            button("strikethrough", "Strikethrough") { c.toggleAttribute(.strikethroughStyle) }, flex,
+            size, flex, alignItem, flex,
+            button("keyboard.chevron.compact.down", "Hide Keyboard") { c.textView?.resignFirstResponder() },
+        ]
+        bar.sizeToFit()
+        return bar
     }
 }
